@@ -44,7 +44,10 @@ def _apply_profile_overrides(
             return None
     else:
         boot_ver = profile.spring_boot_version
-    return ProjectProfile(java_ver, boot_ver, profile.source_file, profile.uses_spring_security)
+    return ProjectProfile(
+        java_ver, boot_ver, profile.source_file, profile.uses_spring_security,
+        profile.unresolved_maven_java,
+    )
 
 
 def _cmd_detect(args: argparse.Namespace) -> int:
@@ -53,7 +56,12 @@ def _cmd_detect(args: argparse.Namespace) -> int:
         print(json.dumps(profile.to_dict(), indent=2))
     else:
         boot_str = ".".join(map(str, profile.spring_boot_version)) if profile.spring_boot_version else "none"
-        java_str = str(profile.java_version) if profile.java_version is not None else f"auto-default ({profile.effective_java})"
+        if profile.java_version is not None:
+            java_str = str(profile.java_version)
+        elif profile.effective_java is None:
+            java_str = "unknown (unresolved Maven property)"
+        else:
+            java_str = f"auto-default ({profile.effective_java})"
         print(f"Java Version       : {java_str}")
         print(f"Spring Boot Version: {boot_str}")
         print(f"Spring Security    : {profile.uses_spring_security}")
@@ -83,13 +91,14 @@ def _cmd_check(args: argparse.Namespace) -> int:
             )
         )
     else:
-        if not findings:
+        if profile.effective_java is None:
+            print("Java version could not be resolved from Maven. Use --java to run the version-gated checks.")
+        if not findings and profile.effective_java is not None:
             print(f"[OK] No legacy Java/Spring Boot patterns found (Java {profile.effective_java}).")
-        else:
-            for f in findings:
-                print(f"{f.file}:{f.line}: {f.severity} [{f.rule_id}] {f.message}")
-                print(f"  Legacy : {f.legacy_snippet}")
-                print(f"  Modern : {f.modern_replacement}")
+        for f in findings:
+            print(f"{f.file}:{f.line}: {f.severity} [{f.rule_id}] {f.message}")
+            print(f"  Legacy : {f.legacy_snippet}")
+            print(f"  Modern : {f.modern_replacement}")
 
     if args.strict and findings:
         return 1

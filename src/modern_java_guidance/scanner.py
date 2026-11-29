@@ -398,15 +398,6 @@ def _scan_autowired_field_injection(
     return findings
 
 
-def _rule_enabled(rule_min_java: int, rule_min_boot: tuple[int, int, int] | None, profile: ProjectProfile) -> bool:
-    if profile.effective_java < rule_min_java:
-        return False
-    if rule_min_boot is not None:
-        if profile.effective_boot is None or profile.effective_boot < rule_min_boot:
-            return False
-    return True
-
-
 def scan_file(java_path: Path, profile: ProjectProfile) -> list[Finding]:
     """Scan a single .java file against rules applicable to the detected ProjectProfile."""
     findings: list[Finding] = []
@@ -418,7 +409,7 @@ def scan_file(java_path: Path, profile: ProjectProfile) -> list[Finding]:
     autowired_rule: Rule | None = None
 
     for rule in RULES:
-        if not _rule_enabled(rule.min_java, rule.min_boot, profile):
+        if not profile.enables_rule(rule.min_java, rule.min_boot):
             continue
         if rule.rule_id == "BOOT-004":
             autowired_rule = rule

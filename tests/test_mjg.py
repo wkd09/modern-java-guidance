@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import io
 import json
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 
 from modern_java_guidance.cli import main
@@ -44,6 +46,156 @@ public class LegacyService extends WebSecurityConfigurerAdapter {
 
 
 class ModernJavaGuidanceTests(unittest.TestCase):
+    def test_inactive_maven_profile_does_not_disable_java_rules(self) -> None:
+        for configuration in (
+            "<properties><java.version>${profile.jdk}</java.version></properties>",
+            "<build><plugins><plugin><artifactId>maven-compiler-plugin</artifactId>"
+            "<configuration><release>${profile.jdk}</release></configuration>"
+            "</plugin></plugins></build>",
+        ):
+            with self.subTest(configuration=configuration), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "pom.xml").write_text(
+                    "<project><profiles><profile><id>optional</id>"
+                    f"{configuration}</profile></profiles></project>", encoding="utf-8",
+                )
+                (root / "Example.java").write_text(
+                    "class Example { void run() { Executors.newFixedThreadPool(4); } }",
+                    encoding="utf-8",
+                )
+                output = io.StringIO()
+                with redirect_stdout(output):
+                    self.assertEqual(main(["check", str(root), "--strict", "--json"]), 1)
+                self.assertIn("JAVA-010", {f["rule_id"] for f in json.loads(output.getvalue())["findings"]})
+
+    def test_known_boot_version_keeps_boot_rules_when_maven_java_is_unresolved(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "pom.xml").write_text(
+                "<project><properties><java.version>${env.JAVA_RELEASE}</java.version>"
+                "<spring-boot.version>3.4.0</spring-boot.version></properties></project>",
+                encoding="utf-8",
+            )
+            (root / "Example.java").write_text(
+                "import javax.persistence.Entity;\n"
+                "class Example { void run() { Executors.newFixedThreadPool(4); } }",
+                encoding="utf-8",
+            )
+            profile = detect_project(root)
+            self.assertIsNone(profile.effective_java)
+            self.assertEqual({f.rule_id for f in scan_target(root, profile)}, {"BOOT-001"})
+            exported = {rule.rule_id for rule in filter_semgrep_rules(profile)}
+            self.assertIn("BOOT-001", exported)
+            self.assertNotIn("JAVA-010", exported)
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(main(["check", str(root), "--strict"]), 1)
+                self.assertEqual(main(["check", str(root), "--strict", "--java", "11"]), 0)
+
+    def test_maven_default_profile_and_managed_compiler_settings_are_detected(self) -> None:
+        for settings in (
+            "<profiles><profile><id>default</id>"
+            "<activation><activeByDefault>true</activeByDefault></activation>"
+            "<properties><java.version>8</java.version></properties></profile></profiles>",
+            "<build><pluginManagement><plugins><plugin><artifactId>maven-compiler-plugin</artifactId>"
+            "<configuration><release>8</release></configuration>"
+            "</plugin></plugins></pluginManagement></build>",
+        ):
+            with self.subTest(settings=settings), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "pom.xml").write_text(f"<project>{settings}</project>", encoding="utf-8")
+                self.assertEqual(detect_project(root).java_version, 8)
+
+    def test_resolves_nested_maven_versions_and_gates_java_rules(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "pom.xml").write_text(
+                "<project><properties><java.version>${alias}</java.version>"
+                "<alias>${jdk8}</alias><jdk8>8</jdk8>"
+                "<spring-boot.version>${boot.alias}</spring-boot.version>"
+                "<boot.alias>${boot3.4}</boot.alias><boot3.4>3.4.0</boot3.4>"
+                "</properties></project>", encoding="utf-8"
+            )
+            (root / "Example.java").write_text(
+                "class Example { void run() { Executors.newFixedThreadPool(4); } }", encoding="utf-8"
+            )
+            profile = detect_project(root)
+            self.assertEqual(profile.java_version, 8)
+            self.assertEqual(profile.spring_boot_version, (3, 4, 0))
+            self.assertNotIn("JAVA-010", {finding.rule_id for finding in scan_target(root, profile)})
+
+    def test_cyclic_maven_properties_remain_unknown(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "pom.xml").write_text(
+                "<project><properties><java.version>${jdk17}</java.version>"
+                "<jdk17>${alias}</jdk17><alias>${jdk17}</alias>"
+                "</properties></project>", encoding="utf-8"
+            )
+            self.assertIsNone(detect_project(root).java_version)
+
+    def test_maven_property_depth_limit_and_embedded_reference(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            properties = "".join(f"<v{i}>${{v{i + 1}}}</v{i}>" for i in range(33))
+            (root / "pom.xml").write_text(
+                f"<project><properties><java.version>${{v0}}</java.version>{properties}"
+                "<v33>8</v33></properties></project>", encoding="utf-8"
+            )
+            self.assertIsNone(detect_project(root).java_version)
+            (root / "pom.xml").write_text(
+                "<project><properties><java.version>prefix${jdk17}</java.version>"
+                "<jdk17>8</jdk17></properties></project>", encoding="utf-8"
+            )
+            self.assertIsNone(detect_project(root).java_version)
+
+    def test_unresolved_nested_maven_property_is_not_a_java_version(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "pom.xml").write_text(
+                "<project><properties><java.version>${target}</java.version>"
+                "<target>${jdk8}</target></properties></project>", encoding="utf-8"
+            )
+            (root / "Example.java").write_text(
+                "class Example { void run() { Executors.newFixedThreadPool(4); } }", encoding="utf-8"
+            )
+            profile = detect_project(root)
+            self.assertIsNone(profile.java_version)
+            self.assertIsNone(profile.to_dict()["effective_java"])
+            self.assertEqual(scan_target(root, profile), [])
+            self.assertEqual(filter_semgrep_rules(profile), [])
+
+            output = io.StringIO()
+            with redirect_stdout(output):
+                self.assertEqual(main(["check", str(root), "--java", "21", "--json"]), 0)
+            self.assertIn("JAVA-010", {f["rule_id"] for f in json.loads(output.getvalue())["findings"]})
+
+    def test_maven_without_java_setting_keeps_default(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "pom.xml").write_text(
+                "<project><target>${unrelated}</target></project>", encoding="utf-8"
+            )
+            self.assertEqual(detect_project(root).effective_java, 21)
+
+    def test_unresolved_maven_compiler_release_skips_java_rules(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "pom.xml").write_text(
+                "<project><build><plugins><plugin><artifactId>maven-compiler-plugin</artifactId>"
+                "<configuration><release>${jdk8}</release></configuration>"
+                "</plugin></plugins></build></project>", encoding="utf-8"
+            )
+            self.assertEqual(filter_semgrep_rules(detect_project(root)), [])
+
+    def test_unresolved_nested_maven_property_is_not_a_boot_version(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "pom.xml").write_text(
+                "<project><properties><spring-boot.version>${target}</spring-boot.version>"
+                "<target>${boot3.4}</target></properties></project>", encoding="utf-8"
+            )
+            self.assertIsNone(detect_project(root).spring_boot_version)
+
     def test_detect_maven_java21_boot33(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
