@@ -9,7 +9,7 @@ from pathlib import Path
 
 from modern_java_guidance.cli import main
 from modern_java_guidance.detector import ProjectProfile, detect_project
-from modern_java_guidance.exporters import export_semgrep_yaml, filter_semgrep_rules
+from modern_java_guidance.exporters import export_sarif_json, export_semgrep_yaml, filter_semgrep_rules
 from modern_java_guidance.hook import run_hook
 from modern_java_guidance.scanner import scan_file, scan_target
 
@@ -477,6 +477,46 @@ class OrderServiceTest {
             rc = main(["export", "--format", "semgrep", "--java", "21", "--boot", "3.4.0", "-o", str(out_file)])
             self.assertEqual(rc, 0)
             self.assertEqual(out_file.read_text(encoding="utf-8"), exported)
+
+    def test_sarif_export_and_cli_flag(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / "src" / "main" / "java"
+            src.mkdir(parents=True)
+            (root / "pom.xml").write_text(
+                """\
+<project>
+  <parent>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter-parent</artifactId>
+    <version>3.4.0</version>
+  </parent>
+  <properties><java.version>21</java.version></properties>
+</project>
+""",
+                encoding="utf-8",
+            )
+            java_file = src / "Legacy.java"
+            java_file.write_text(
+                "import javax.persistence.Entity;\nimport java.util.Date;\nclass Legacy { Date d = new Date(); }\n",
+                encoding="utf-8",
+            )
+            sarif_out = root / "out" / "results.sarif"
+            rc = main(["check", str(root), "--sarif", str(sarif_out)])
+            self.assertEqual(rc, 1)  # BOOT-001 is severity=error
+            doc = json.loads(sarif_out.read_text(encoding="utf-8"))
+            self.assertEqual(doc["version"], "2.1.0")
+            run = doc["runs"][0]
+            self.assertEqual(run["tool"]["driver"]["name"], "modern-java-guidance")
+            results = run["results"]
+            self.assertEqual({r["ruleId"] for r in results}, {"BOOT-001", "JAVA-001"})
+            uris = {r["locations"][0]["physicalLocation"]["artifactLocation"]["uri"] for r in results}
+            self.assertEqual(uris, {"src/main/java/Legacy.java"})
+            # Direct helper check
+            profile = detect_project(root)
+            findings = scan_target(root, profile)
+            direct_doc = json.loads(export_sarif_json(findings, profile, base_dir=root))
+            self.assertEqual(len(direct_doc["runs"][0]["results"]), 2)
 
 
 if __name__ == "__main__":

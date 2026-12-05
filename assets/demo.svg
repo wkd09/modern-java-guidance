@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="476" viewBox="0 0 840 476" role="img" aria-label="Modern Java Guidance PostToolUse hook demo">
+  <title>Modern Java Guidance (mjg) — 38ms PostToolUse Guardrail Demo</title>
+  <style>
+    .bg { fill: #0d1117; stroke: #30363d; stroke-width: 1.5; }
+    .bar { fill: #161b22; }
+    .title { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 12px; fill: #8b949e; }
+    .code { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 13px; }
+    .dim { fill: #8b949e; }
+    .white { fill: #e6edf3; }
+    .cyan { fill: #58a6ff; }
+    .purple { fill: #d2a8ff; }
+    .green { fill: #3fb950; }
+    .yellow { fill: #d29922; }
+    .red { fill: #f85149; }
+    .badge-err { fill: #3d1418; stroke: #f85149; stroke-width: 1; }
+    .badge-ok { fill: #0f2d1a; stroke: #3fb950; stroke-width: 1; }
+    .divider { stroke: #21262d; stroke-width: 1; }
+
+    .s1 { animation: step1 12s infinite; }
+    .s2 { animation: step2 12s infinite; }
+    .s3 { animation: step3 12s infinite; }
+    .s4 { animation: step4 12s infinite; }
+    .cursor { animation: blink 1s step-end infinite; }
+
+    @keyframes step1 {
+      0%, 92% { opacity: 1; }
+      97%, 100% { opacity: 0.25; }
+    }
+    @keyframes step2 {
+      0%, 16% { opacity: 0; }
+      20%, 92% { opacity: 1; }
+      97%, 100% { opacity: 0; }
+    }
+    @keyframes step3 {
+      0%, 44% { opacity: 0; }
+      48%, 92% { opacity: 1; }
+      97%, 100% { opacity: 0; }
+    }
+    @keyframes step4 {
+      0%, 68% { opacity: 0; }
+      72%, 92% { opacity: 1; }
+      97%, 100% { opacity: 0; }
+    }
+    @keyframes blink {
+      0%, 49% { opacity: 1; }
+      50%, 100% { opacity: 0; }
+    }
+  </style>
+
+  <!-- Terminal Window -->
+  <rect x="2" y="2" width="836" height="472" rx="12" class="bg" />
+  <path d="M2 14 Q2 2 14 2 H826 Q838 2 838 14 V38 H2 Z" class="bar" />
+  <line x1="2" y1="38" x2="838" y2="38" class="divider" />
+
+  <!-- macOS Traffic Lights -->
+  <circle cx="24" cy="20" r="6" fill="#ff5f56" />
+  <circle cx="44" cy="20" r="6" fill="#ffbd2e" />
+  <circle cx="64" cy="20" r="6" fill="#27c93f" />
+  <text x="420" y="24" text-anchor="middle" class="title">modern-java-guidance (mjg) — Claude Code / Antigravity PostToolUse Hook</text>
+
+  <!-- Step 0 (Always visible): Project auto-detection -->
+  <text x="24" y="66" class="code cyan">$ mjg detect .</text>
+  <text x="24" y="88" class="code dim">Detected: <tspan class="white">Java 21</tspan> · <tspan class="white">Spring Boot 3.4.0</tspan> · <tspan class="dim">pom.xml (0.07 ms)</tspan></text>
+  <line x1="24" y1="102" x2="816" y2="102" class="divider" />
+
+  <!-- Step 1: AI Coding Agent writes legacy Java 8 / Boot 2 code -->
+  <g class="s1">
+    <text x="24" y="126" class="code purple">▸ AI Agent edits <tspan class="white">src/main/java/com/acme/SecurityConfig.java</tspan></text>
+    <text x="36" y="150" class="code red">- public class SecurityConfig extends WebSecurityConfigurerAdapter {</text>
+    <text x="36" y="170" class="code red">-     @Autowired private RestTemplate restTemplate;</text>
+    <text x="36" y="190" class="code red">-     http.csrf().disable().authorizeRequests().antMatchers("/public/**").permitAll();</text>
+  </g>
+
+  <!-- Step 2: mjg PostToolUse hook catches in 38 ms before build -->
+  <g class="s2">
+    <rect x="24" y="206" width="792" height="94" rx="8" class="badge-err" />
+    <text x="38" y="228" class="code red" font-weight="bold">✖ [mjg PostToolUse Hook — 38 ms, 0 LLM tokens] Blocked legacy Boot 2.x regression:</text>
+    <text x="38" y="250" class="code white">  L1  <tspan class="red">[BOOT-002]</tspan> WebSecurityConfigurerAdapter removed → expose <tspan class="green">@Bean SecurityFilterChain</tspan></text>
+    <text x="38" y="270" class="code white">  L2  <tspan class="yellow">[BOOT-003]</tspan> Legacy RestTemplate on Boot 3.2+ → use <tspan class="green">RestClient</tspan> / <tspan class="green">@HttpExchange</tspan></text>
+    <text x="38" y="290" class="code white">  L3  <tspan class="red">[BOOT-005/006]</tspan> .csrf().disable() / .antMatchers() → <tspan class="green">Security 6 Lambda DSL</tspan></text>
+  </g>
+
+  <!-- Step 3: Agent auto-corrects to modern Java 21 / Boot 3.4 -->
+  <g class="s3">
+    <text x="24" y="326" class="code purple">▸ AI Agent auto-corrects <tspan class="white">SecurityConfig.java</tspan> (before running Maven/Gradle)</text>
+    <text x="36" y="348" class="code green">+ @Bean SecurityFilterChain filterChain(HttpSecurity http) throws Exception {</text>
+    <text x="36" y="368" class="code green">+     return http.authorizeHttpRequests(a -&gt; a.requestMatchers("/public/**").permitAll()).build();</text>
+    <text x="36" y="388" class="code green">+ }  // + constructor-injected RestClient.Builder</text>
+  </g>
+
+  <!-- Step 4: Hook passes cleanly -->
+  <g class="s4">
+    <rect x="24" y="402" width="792" height="54" rx="8" class="badge-ok" />
+    <text x="38" y="425" class="code green" font-weight="bold">✓ [OK] No legacy Java/Spring Boot patterns found (Java 21, Boot 3.4.0 · 37 ms)</text>
+    <text x="38" y="445" class="code dim">Zero third-party deps · 15 rules · Semgrep YAML · GitHub Action (SARIF 2.1.0)<tspan class="green cursor"> ▋</tspan></text>
+  </g>
+</svg>

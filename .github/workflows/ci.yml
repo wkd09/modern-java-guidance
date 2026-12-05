@@ -47,3 +47,36 @@ jobs:
         run: |
           semgrep --validate --config rules/semgrep/modern-java-boot3.yaml
           semgrep --test rules/semgrep/
+
+  github-action-e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create clean Java 21 + Boot 3.4 fixture
+        run: |
+          mkdir -p /tmp/mjg-action-sample/src/main/java
+          cat <<'EOF' > /tmp/mjg-action-sample/pom.xml
+          <project>
+            <parent>
+              <groupId>org.springframework.boot</groupId>
+              <artifactId>spring-boot-starter-parent</artifactId>
+              <version>3.4.0</version>
+            </parent>
+            <properties><java.version>21</java.version></properties>
+          </project>
+          EOF
+          cat <<'EOF' > /tmp/mjg-action-sample/src/main/java/GoodApp.java
+          import java.time.Instant;
+          public record GoodApp(Instant createdAt) {}
+          EOF
+      - name: Run local Composite GitHub Action
+        id: mjg_action
+        uses: ./
+        with:
+          path: /tmp/mjg-action-sample
+          sarif-file: /tmp/mjg-action-out.sarif
+          strict: "true"
+      - name: Verify SARIF output and action outputs
+        run: |
+          test "${{ steps.mjg_action.outputs.findings-count }}" = "0"
+          python3 -c 'import json; d=json.load(open("/tmp/mjg-action-out.sarif")); assert d["version"]=="2.1.0" and d["runs"][0]["results"]==[]'

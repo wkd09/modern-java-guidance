@@ -13,7 +13,11 @@
 
 [English](./README.md) | [한국어](./README.ko.md) | [简体中文](./README.zh-CN.md)
 
-[Skill 指南](./skills/modern-java-guidance/SKILL.md) · [Semgrep 规则](./rules/semgrep/modern-java-boot3.yaml) · [A/B 评估套件](./scripts/eval_suite.py) · [性能基准](./scripts/benchmark.py) · [提交 Issue](https://github.com/wkd09/modern-java-guidance/issues)
+[Skill 指南](./skills/modern-java-guidance/SKILL.md) · [GitHub Action](./action.yml) · [Semgrep 规则](./rules/semgrep/modern-java-boot3.yaml) · [A/B 评估套件](./scripts/eval_suite.py) · [性能基准](./scripts/benchmark.py) · [提交 Issue](https://github.com/wkd09/modern-java-guidance/issues)
+
+<br/>
+
+<img src="./assets/demo.svg" width="840" alt="Modern Java Guidance 38ms PostToolUse Hook 演示" />
 
 </div>
 
@@ -150,6 +154,30 @@ semgrep --config .semgrep/modern-java.yaml .
 ```
 
 [`rules/semgrep/modern-java-boot3.yaml`](./rules/semgrep/modern-java-boot3.yaml) 中的全部 13 条 Java AST 规则均在 CI 中通过 `semgrep --validate` 与 `semgrep --test`（对应 [`modern-java-boot3.java`](./rules/semgrep/modern-java-boot3.java)）自动验证。
+
+### GitHub Action 与 SARIF 2.1.0 代码扫描（无需 AI Agent）
+
+即使团队不使用 AI 编程助手，也可通过内置 Composite Action（[`action.yml`](./action.yml)）在每次 PR 中自动检测，并将结果上传至 **GitHub Code Scanning (SARIF 2.1.0)**：
+
+```yaml
+name: Modern Java Check
+on: [push, pull_request]
+
+jobs:
+  mjg:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: wkd09/modern-java-guidance@v0.3.0
+        with:
+          path: .
+          upload-sarif: "true"
+```
+
+也可在本地运行 `mjg check . --sarif mjg-results.sarif` 生成 SARIF 2.1.0 报告。
 
 ---
 

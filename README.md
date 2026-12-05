@@ -13,7 +13,11 @@
 
 [English](./README.md) | [한국어](./README.ko.md) | [简体中文](./README.zh-CN.md)
 
-[Skill Guide](./skills/modern-java-guidance/SKILL.md) · [Semgrep Rules](./rules/semgrep/modern-java-boot3.yaml) · [Eval Suite](./scripts/eval_suite.py) · [Benchmarks](./scripts/benchmark.py) · [Report an Issue](https://github.com/wkd09/modern-java-guidance/issues)
+[Skill Guide](./skills/modern-java-guidance/SKILL.md) · [GitHub Action](./action.yml) · [Semgrep Rules](./rules/semgrep/modern-java-boot3.yaml) · [Eval Suite](./scripts/eval_suite.py) · [Benchmarks](./scripts/benchmark.py) · [Report an Issue](https://github.com/wkd09/modern-java-guidance/issues)
+
+<br/>
+
+<img src="./assets/demo.svg" width="840" alt="Modern Java Guidance 38ms PostToolUse Hook Demo" />
 
 </div>
 
@@ -150,6 +154,30 @@ semgrep --config .semgrep/modern-java.yaml .
 ```
 
 All 13 Semgrep Java AST rules in [`rules/semgrep/modern-java-boot3.yaml`](./rules/semgrep/modern-java-boot3.yaml) are validated and unit-tested (`semgrep --validate` + `semgrep --test` against [`modern-java-boot3.java`](./rules/semgrep/modern-java-boot3.java)) in CI on every push.
+
+### GitHub Action & SARIF 2.1.0 Code Scanning (No AI Agent Required)
+
+Enforce modern Java 17/21+ and Spring Boot 3.x+ rules on every PR using the built-in composite [`action.yml`](./action.yml) with native **GitHub Code Scanning (SARIF 2.1.0)** support:
+
+```yaml
+name: Modern Java Check
+on: [push, pull_request]
+
+jobs:
+  mjg:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: wkd09/modern-java-guidance@v0.3.0
+        with:
+          path: .
+          upload-sarif: "true"
+```
+
+Or generate a SARIF 2.1.0 report locally via `mjg check . --sarif mjg-results.sarif`.
 
 ---
 

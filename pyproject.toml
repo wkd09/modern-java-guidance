@@ -4,12 +4,45 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "modern-java-guidance"
-version = "0.2.1"
-description = "Version-aware CLI scanner, Post-Edit Hook, and Agent Skill that stops AI coding agents from generating legacy Java 8 and Spring Boot 2.x code."
+version = "0.3.0"
+description = "Version-aware CLI scanner, Post-Edit Hook, GitHub Action (SARIF), Semgrep exporter, and Agent Skill for modern Java 17/21/25+ and Spring Boot 3.x+."
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.11"
+authors = [{ name = "Junmin Jang", email = "smuht000@gmail.com" }]
+keywords = [
+    "java",
+    "java-21",
+    "spring-boot",
+    "spring-boot-3",
+    "spring-security",
+    "linter",
+    "static-analysis",
+    "semgrep",
+    "sarif",
+    "claude-code",
+    "agent-skills",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Quality Assurance",
+    "Topic :: Software Development :: Testing",
+]
 dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/wkd09/modern-java-guidance"
+Repository = "https://github.com/wkd09/modern-java-guidance"
+Issues = "https://github.com/wkd09/modern-java-guidance/issues"
+Changelog = "https://github.com/wkd09/modern-java-guidance/releases"
 
 [project.scripts]
 mjg = "modern_java_guidance.cli:main"

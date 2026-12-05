@@ -13,7 +13,11 @@
 
 [English](./README.md) | [한국어](./README.ko.md) | [简体中文](./README.zh-CN.md)
 
-[스킬 가이드](./skills/modern-java-guidance/SKILL.md) · [Semgrep 규칙](./rules/semgrep/modern-java-boot3.yaml) · [A/B 평가 스위트](./scripts/eval_suite.py) · [벤치마크](./scripts/benchmark.py) · [이슈 제보](https://github.com/wkd09/modern-java-guidance/issues)
+[스킬 가이드](./skills/modern-java-guidance/SKILL.md) · [GitHub Action](./action.yml) · [Semgrep 규칙](./rules/semgrep/modern-java-boot3.yaml) · [A/B 평가 스위트](./scripts/eval_suite.py) · [벤치마크](./scripts/benchmark.py) · [이슈 제보](https://github.com/wkd09/modern-java-guidance/issues)
+
+<br/>
+
+<img src="./assets/demo.svg" width="840" alt="Modern Java Guidance 38ms PostToolUse 훅 데모" />
 
 </div>
 
@@ -150,6 +154,30 @@ semgrep --config .semgrep/modern-java.yaml .
 ```
 
 [`rules/semgrep/modern-java-boot3.yaml`](./rules/semgrep/modern-java-boot3.yaml)의 13개 Java AST 규칙은 모두 CI에서 `semgrep --validate`와 `semgrep --test`([`modern-java-boot3.java`](./rules/semgrep/modern-java-boot3.java))로 자동 검증됩니다.
+
+### GitHub Action & SARIF 2.1.0 코드 스캐닝 (일반 Spring Boot 팀 CI용)
+
+AI 코딩 에이전트를 쓰지 않는 팀도 내장 Composite Action([`action.yml`](./action.yml)) 한 줄로 매 PR마다 자동 검사 및 **GitHub Security 탭(SARIF 2.1.0)** 경고를 띄울 수 있습니다:
+
+```yaml
+name: Modern Java Check
+on: [push, pull_request]
+
+jobs:
+  mjg:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: wkd09/modern-java-guidance@v0.3.0
+        with:
+          path: .
+          upload-sarif: "true"
+```
+
+로컬에서 SARIF 파일만 뽑으려면 `mjg check . --sarif mjg-results.sarif`를 실행하세요.
 
 ---
 

@@ -1,0 +1,98 @@
+name: "Modern Java Guidance"
+description: "Version-aware scanner & SARIF Code Scanning for Java 17/21/25+ and Spring Boot 3.x+ (zero third-party dependencies)"
+author: "wkd09"
+
+branding:
+  icon: "shield"
+  color: "blue"
+
+inputs:
+  path:
+    description: "Directory or file to scan"
+    required: false
+    default: "."
+  java:
+    description: "Optional Java version override (e.g. 21)"
+    required: false
+    default: ""
+  boot:
+    description: "Optional Spring Boot version override (e.g. 3.4.0)"
+    required: false
+    default: ""
+  strict:
+    description: "Fail the workflow on warnings and info findings as well as errors"
+    required: false
+    default: "false"
+  sarif-file:
+    description: "Path to write SARIF 2.1.0 output"
+    required: false
+    default: "mjg-results.sarif"
+  upload-sarif:
+    description: "Upload SARIF results to GitHub Code Scanning (requires security-events: write)"
+    required: false
+    default: "false"
+  python-version:
+    description: "Python version to run mjg (3.11+)"
+    required: false
+    default: "3.12"
+
+outputs:
+  sarif-file:
+    description: "Path to the generated SARIF 2.1.0 file"
+    value: ${{ inputs.sarif-file }}
+  findings-count:
+    description: "Total number of findings detected"
+    value: ${{ steps.scan.outputs.findings-count }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Install modern-java-guidance (zero dependencies)
+      shell: bash
+      run: pip install --no-deps "${{ github.action_path }}"
+
+    - name: Run mjg check
+      id: scan
+      shell: bash
+      env:
+        MJG_PATH: ${{ inputs.path }}
+        MJG_JAVA: ${{ inputs.java }}
+        MJG_BOOT: ${{ inputs.boot }}
+        MJG_STRICT: ${{ inputs.strict }}
+        MJG_SARIF: ${{ inputs.sarif-file }}
+      run: |
+        ARGS=("check" "$MJG_PATH" "--sarif" "$MJG_SARIF")
+        if [ -n "$MJG_JAVA" ]; then
+          ARGS+=("--java" "$MJG_JAVA")
+        fi
+        if [ -n "$MJG_BOOT" ]; then
+          ARGS+=("--boot" "$MJG_BOOT")
+        fi
+        if [ "$MJG_STRICT" = "true" ]; then
+          ARGS+=("--strict")
+        fi
+
+        set +e
+        mjg "${ARGS[@]}"
+        RC=$?
+        set -e
+
+        COUNT=$(python3 -c 'import json, sys; d=json.load(open(sys.argv[1], encoding="utf-8")); print(len(d["runs"][0]["results"]))' "$MJG_SARIF")
+        echo "findings-count=$COUNT" >> "$GITHUB_OUTPUT"
+        echo "exit-code=$RC" >> "$GITHUB_OUTPUT"
+
+    - name: Upload SARIF to GitHub Code Scanning
+      if: ${{ inputs.upload-sarif == 'true' }}
+      uses: github/codeql-action/upload-sarif@v3
+      with:
+        sarif_file: ${{ inputs.sarif-file }}
+        category: modern-java-guidance
+
+    - name: Enforce scan exit status
+      shell: bash
+      run: exit "${{ steps.scan.outputs.exit-code }}"

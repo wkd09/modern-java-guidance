@@ -10,7 +10,7 @@ from pathlib import Path
 
 from modern_java_guidance import __version__
 from modern_java_guidance.detector import ProjectProfile, _parse_boot_tuple, detect_project
-from modern_java_guidance.exporters import export_semgrep_yaml
+from modern_java_guidance.exporters import export_sarif_json, export_semgrep_yaml
 from modern_java_guidance.guides import retrieve_guide, search_guides
 from modern_java_guidance.hook import run_hook
 from modern_java_guidance.scanner import scan_target
@@ -72,7 +72,20 @@ def _cmd_check(args: argparse.Namespace) -> int:
         return 2
 
     findings = scan_target(target, profile)
-    if args.json:
+    base_dir = target.parent if target.is_file() else target
+
+    if args.sarif is not None:
+        sarif_content = export_sarif_json(findings, profile, base_dir=base_dir)
+        if args.sarif == "-":
+            print(sarif_content, end="")
+        else:
+            sarif_path = Path(args.sarif)
+            sarif_path.parent.mkdir(parents=True, exist_ok=True)
+            sarif_path.write_text(sarif_content, encoding="utf-8")
+
+    if args.sarif == "-":
+        pass
+    elif args.json:
         print(
             json.dumps(
                 {
@@ -265,6 +278,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_check.add_argument("--java", type=int, help="Override detected Java version")
     p_check.add_argument("--boot", type=str, help="Override detected Spring Boot version (e.g. 3.4.0)")
     p_check.add_argument("--json", action="store_true", help="Output JSON")
+    p_check.add_argument(
+        "--sarif",
+        nargs="?",
+        const="-",
+        default=None,
+        metavar="FILE",
+        help="Output SARIF 2.1.0 JSON (to stdout if omitted, or write to FILE)",
+    )
     p_check.add_argument("--strict", action="store_true", help="Exit non-zero on warnings/info too")
     p_check.set_defaults(func=_cmd_check)
 

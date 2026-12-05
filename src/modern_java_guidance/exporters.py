@@ -1,10 +1,14 @@
-"""Export version-gated modern-java-guidance rules to external static analyzers (Semgrep)."""
+"""Export version-gated modern-java-guidance rules and scan findings (Semgrep YAML & SARIF 2.1.0)."""
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
+from pathlib import Path
 
+from modern_java_guidance import __version__
 from modern_java_guidance.detector import ProjectProfile
+from modern_java_guidance.scanner import Finding
 
 
 @dataclass(slots=True, frozen=True)
@@ -229,3 +233,99 @@ def export_semgrep_yaml(profile: ProjectProfile) -> str:
         lines.append("      category: best-practice")
         lines.append(spec.pattern_yaml)
     return "\n".join(lines) + "\n"
+
+
+_SARIF_LEVEL = {
+    "error": "error",
+    "warning": "warning",
+    "info": "note",
+}
+
+
+def _to_sarif_uri(file_path: str, base_dir: Path | None) -> str:
+    p = Path(file_path)
+    if base_dir is not None:
+        try:
+            rel = p.resolve().relative_to(base_dir.resolve())
+            return rel.as_posix()
+        except ValueError:
+            pass
+    return p.as_posix().lstrip("./")
+
+
+def export_sarif_json(
+    findings: list[Finding],
+    profile: ProjectProfile,
+    base_dir: Path | None = None,
+) -> str:
+    """Render scan findings as OASIS SARIF 2.1.0 JSON for GitHub Code Scanning."""
+    rules_by_id: dict[str, dict[str, object]] = {}
+    results: list[dict[str, object]] = []
+
+    for f in findings:
+        level = _SARIF_LEVEL.get(f.severity, "warning")
+        if f.rule_id not in rules_by_id:
+            rules_by_id[f.rule_id] = {
+                "id": f.rule_id,
+                "name": f.rule_id,
+                "shortDescription": {"text": f.message},
+                "help": {
+                    "text": f"{f.message} Modern replacement: {f.modern_replacement}",
+                },
+                "defaultConfiguration": {"level": level},
+                "properties": {
+                    "tags": ["java", "spring-boot", "modernization"],
+                    "caught_by_javac": f.caught_by_javac,
+                },
+            }
+
+        results.append(
+            {
+                "ruleId": f.rule_id,
+                "level": level,
+                "message": {
+                    "text": f"{f.message} Modern replacement: {f.modern_replacement}",
+                },
+                "locations": [
+                    {
+                        "physicalLocation": {
+                            "artifactLocation": {
+                                "uri": _to_sarif_uri(f.file, base_dir),
+                            },
+                            "region": {
+                                "startLine": f.line,
+                            },
+                        }
+                    }
+                ],
+                "properties": {
+                    "caught_by_javac": f.caught_by_javac,
+                    "legacy_snippet": f.legacy_snippet,
+                },
+            }
+        )
+
+    sarif_doc: dict[str, object] = {
+        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+        "version": "2.1.0",
+        "runs": [
+            {
+                "tool": {
+                    "driver": {
+                        "name": "modern-java-guidance",
+                        "version": __version__,
+                        "informationUri": "https://github.com/wkd09/modern-java-guidance",
+                        "rules": list(rules_by_id.values()),
+                    }
+                },
+                "invocations": [
+                    {
+                        "executionSuccessful": True,
+                        "properties": profile.to_dict(),
+                    }
+                ],
+                "results": results,
+            }
+        ],
+    }
+    return json.dumps(sarif_doc, indent=2) + "\n"
