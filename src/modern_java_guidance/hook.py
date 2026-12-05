@@ -6,6 +6,7 @@ import json
 import sys
 from pathlib import Path
 
+from modern_java_guidance.config import load_config
 from modern_java_guidance.detector import detect_project
 from modern_java_guidance.scanner import Finding, scan_target
 
@@ -14,7 +15,6 @@ def extract_target_paths(payload: dict[str, object]) -> list[Path]:
     """Extract edited/created file paths from Antigravity or Claude Code hook payloads."""
     paths: list[Path] = []
 
-    # Antigravity PostToolUse: {"toolCall": {"name": "...", "args": {"Path": "..." | "TargetFile": "..."}}}
     tool_call = payload.get("toolCall")
     if isinstance(tool_call, dict):
         args = tool_call.get("args")
@@ -24,7 +24,6 @@ def extract_target_paths(payload: dict[str, object]) -> list[Path]:
                 if isinstance(val, str) and val:
                     paths.append(Path(val))
 
-    # Claude Code PostToolUse: {"tool_name": "Write"|"Edit", "tool_input": {"file_path": "..."}}
     tool_input = payload.get("tool_input")
     if isinstance(tool_input, dict):
         for key in ("file_path", "path", "TargetFile", "Path"):
@@ -32,12 +31,10 @@ def extract_target_paths(payload: dict[str, object]) -> list[Path]:
             if isinstance(val, str) and val:
                 paths.append(Path(val))
 
-    # Fallback direct key
     direct = payload.get("file_path")
     if isinstance(direct, str) and direct:
         paths.append(Path(direct))
 
-    # Deduplicate preserving order
     seen: set[Path] = set()
     unique: list[Path] = []
     for p in paths:
@@ -48,7 +45,7 @@ def extract_target_paths(payload: dict[str, object]) -> list[Path]:
 
 
 def format_findings_message(findings: list[Finding]) -> str:
-    lines = ["[modern-java-guidance] Legacy Java / Spring Boot patterns detected:"]
+    lines = ["[modern-java-guidance] Java / Spring Boot guardrail findings:"]
     for f in findings:
         lines.append(
             f"- {f.file}:{f.line} [{f.rule_id}] ({f.severity}) {f.message} -> {f.modern_replacement}"
@@ -62,10 +59,23 @@ def _is_scannable_file(path: Path) -> bool:
     if path.suffix == ".java":
         return True
     name = path.name
-    return name in {"pom.xml", "build.gradle", "build.gradle.kts", "libs.versions.toml", "Dockerfile"} or name.startswith("Dockerfile.") or name.endswith(".Dockerfile")
+    lower = name.lower()
+    if lower.startswith("application") and lower.endswith((".yml", ".yaml", ".properties")):
+        return True
+    return (
+        name in {"pom.xml", "build.gradle", "build.gradle.kts", "libs.versions.toml", "Dockerfile"}
+        or name.startswith("Dockerfile.")
+        or name.endswith(".Dockerfile")
+    )
 
 
-def run_hook(hook_format: str, raw_stdin: str | None = None, *, strict: bool = False) -> tuple[int, str, str]:
+def run_hook(
+    hook_format: str,
+    raw_stdin: str | None = None,
+    *,
+    strict: bool = False,
+    profile_override: str | None = None,
+) -> tuple[int, str, str]:
     """Process stdin hook JSON and return (exit_code, stdout_json, stderr_msg)."""
     text = raw_stdin if raw_stdin is not None else sys.stdin.read()
     if not text.strip():
@@ -86,7 +96,8 @@ def run_hook(hook_format: str, raw_stdin: str | None = None, *, strict: bool = F
     all_findings: list[Finding] = []
     for tf in target_files:
         profile = detect_project(tf)
-        all_findings.extend(scan_target(tf, profile))
+        cfg = load_config(tf).with_profile(profile_override)
+        all_findings.extend(scan_target(tf, profile, cfg))
 
     if not all_findings:
         return 0, "{}", ""
@@ -104,7 +115,6 @@ def run_hook(hook_format: str, raw_stdin: str | None = None, *, strict: bool = F
                 ensure_ascii=False,
             )
             return 0, out, ""
-        # Non-blocking advisory context for warning/info-only findings
         out = json.dumps(
             {
                 "hookSpecificOutput": {
@@ -116,5 +126,4 @@ def run_hook(hook_format: str, raw_stdin: str | None = None, *, strict: bool = F
         )
         return 0, out, ""
 
-    # Antigravity PostToolUse expects "{}" on stdout; diagnostics go to stderr.
     return 0, "{}", summary

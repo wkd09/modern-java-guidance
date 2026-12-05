@@ -21,6 +21,7 @@ class SemgrepRuleSpec:
     caught_by_javac: str
     message: str
     pattern_yaml: str
+    in_prod_profile: bool = True
 
 
 SEMGREP_RULES: tuple[SemgrepRuleSpec, ...] = (
@@ -62,6 +63,7 @@ SEMGREP_RULES: tuple[SemgrepRuleSpec, ...] = (
       - pattern: String.format($FMT, ...)
       - pattern-not: String.format((java.util.Locale $LOC), ...)
       - pattern-not: String.format(Locale.$LOC, ...)""",
+        in_prod_profile=False,
     ),
     SemgrepRuleSpec(
         rule_id="JAVA-004",
@@ -72,6 +74,7 @@ SEMGREP_RULES: tuple[SemgrepRuleSpec, ...] = (
         caught_by_javac="no",
         message="Verbose Collectors.toList() on Java 16+. Use Stream.toList() (or Collectors.toCollection(ArrayList::new) if a mutable list is required).",
         pattern_yaml="""    pattern: $STREAM.collect(Collectors.toList())""",
+        in_prod_profile=False,
     ),
     SemgrepRuleSpec(
         rule_id="JAVA-010",
@@ -185,6 +188,115 @@ SEMGREP_RULES: tuple[SemgrepRuleSpec, ...] = (
           @SpyBean
           $TYPE $FIELD;""",
     ),
+    # --- Production Footguns (Version-Independent) ---
+    SemgrepRuleSpec(
+        rule_id="TX-001",
+        semgrep_id="mjg-tx-001-transactional-private-final",
+        min_java=8,
+        min_boot=None,
+        severity="ERROR",
+        caught_by_javac="no",
+        message="@Transactional on a private or final method is silently ignored by Spring AOP proxies.",
+        pattern_yaml="""    pattern-either:
+      - pattern: |
+          @Transactional
+          private $RET $METHOD(...) { ... }
+      - pattern: |
+          @Transactional(...)
+          private $RET $METHOD(...) { ... }
+      - pattern: |
+          @Transactional
+          public final $RET $METHOD(...) { ... }
+      - pattern: |
+          @Transactional(...)
+          public final $RET $METHOD(...) { ... }""",
+    ),
+    SemgrepRuleSpec(
+        rule_id="CONC-001",
+        semgrep_id="mjg-conc-001-async-private-final",
+        min_java=8,
+        min_boot=None,
+        severity="ERROR",
+        caught_by_javac="no",
+        message="@Async on a private or final method is silently bypassed by Spring AOP and runs synchronously.",
+        pattern_yaml="""    pattern-either:
+      - pattern: |
+          @Async
+          private $RET $METHOD(...) { ... }
+      - pattern: |
+          @Async(...)
+          private $RET $METHOD(...) { ... }
+      - pattern: |
+          @Async
+          public final $RET $METHOD(...) { ... }
+      - pattern: |
+          @Async(...)
+          public final $RET $METHOD(...) { ... }""",
+    ),
+    SemgrepRuleSpec(
+        rule_id="JPA-001",
+        semgrep_id="mjg-jpa-001-entity-lombok-data",
+        min_java=8,
+        min_boot=None,
+        severity="ERROR",
+        caught_by_javac="no",
+        message="Lombok @Data on a JPA @Entity triggers LAZY loading in equals/hashCode/toString and breaks Set identity. Use @Getter/@Setter instead.",
+        pattern_yaml="""    pattern-either:
+      - pattern: |
+          @Entity
+          @Data
+          class $CLS { ... }
+      - pattern: |
+          @Data
+          @Entity
+          class $CLS { ... }""",
+    ),
+    SemgrepRuleSpec(
+        rule_id="JPA-002",
+        semgrep_id="mjg-jpa-002-manytoone-eager-default",
+        min_java=8,
+        min_boot=None,
+        severity="WARNING",
+        caught_by_javac="no",
+        message="@ManyToOne / @OneToOne defaults to FetchType.EAGER. Specify fetch = FetchType.LAZY explicitly.",
+        pattern_yaml="""    pattern-either:
+      - pattern: |
+          @ManyToOne
+          $TYPE $FIELD;
+      - pattern: |
+          @OneToOne
+          $TYPE $FIELD;""",
+    ),
+    SemgrepRuleSpec(
+        rule_id="SPRING-001",
+        semgrep_id="mjg-spring-001-new-objectmapper",
+        min_java=8,
+        min_boot=None,
+        severity="WARNING",
+        caught_by_javac="no",
+        message="Instantiating new ObjectMapper() drops Spring Boot Jackson auto-configuration. Inject the Spring-managed ObjectMapper bean.",
+        pattern_yaml="""    pattern: new ObjectMapper()""",
+    ),
+    SemgrepRuleSpec(
+        rule_id="JAVA-020",
+        semgrep_id="mjg-java-020-bigdecimal-double",
+        min_java=8,
+        min_boot=None,
+        severity="ERROR",
+        caught_by_javac="no",
+        message="Passing a double literal to new BigDecimal(double) introduces binary precision errors. Use new BigDecimal(\"...\") or BigDecimal.valueOf(...).",
+        pattern_yaml="""    pattern-regex: '\\bnew\\s+BigDecimal\\s*\\(\\s*\\d+\\.\\d+[dDfF]?\\s*\\)'""",
+    ),
+    SemgrepRuleSpec(
+        rule_id="OPS-001",
+        semgrep_id="mjg-ops-001-printstacktrace",
+        min_java=8,
+        min_boot=None,
+        severity="WARNING",
+        caught_by_javac="no",
+        message="e.printStackTrace() bypasses structured SLF4J logging. Use log.error(\"msg\", e).",
+        pattern_yaml="""    pattern: $E.printStackTrace()""",
+    ),
 )
 
 
@@ -192,11 +304,13 @@ def _yaml_escape(text: str) -> str:
     return text.replace("\\", "\\\\").replace('"', '\\"')
 
 
-def filter_semgrep_rules(profile: ProjectProfile) -> list[SemgrepRuleSpec]:
+def filter_semgrep_rules(profile: ProjectProfile, *, rule_profile: str = "all") -> list[SemgrepRuleSpec]:
     java_ver = profile.effective_java
     boot_ver = profile.effective_boot
     selected: list[SemgrepRuleSpec] = []
     for spec in SEMGREP_RULES:
+        if rule_profile == "prod" and not spec.in_prod_profile:
+            continue
         if java_ver < spec.min_java:
             continue
         if spec.min_boot is not None:
@@ -206,9 +320,9 @@ def filter_semgrep_rules(profile: ProjectProfile) -> list[SemgrepRuleSpec]:
     return selected
 
 
-def export_semgrep_yaml(profile: ProjectProfile) -> str:
+def export_semgrep_yaml(profile: ProjectProfile, *, rule_profile: str = "all") -> str:
     """Generate a valid Semgrep YAML ruleset filtered for the given ProjectProfile."""
-    selected = filter_semgrep_rules(profile)
+    selected = filter_semgrep_rules(profile, rule_profile=rule_profile)
     boot_str = ".".join(map(str, profile.effective_boot)) if profile.effective_boot else "none"
     lines: list[str] = [
         f"# Generated by modern-java-guidance (mjg) for Java {profile.effective_java}, Spring Boot {boot_str}",

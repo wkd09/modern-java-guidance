@@ -4,7 +4,7 @@
 
 # Modern Java Guidance
 
-**Modern Java Guidance** 是一套将 **Java 17/21/25+** 与 **Spring Boot 3.x+** 最佳实践直接嵌入 AI 编程助手的 Agent Skill、CLI 扫描器与 `PostToolUse` Hook，引导编程助手告别 Java 8 与 Spring Boot 2.x 遗留写法，转向现代生产级实现。
+**Modern Java Guidance** 是一套支持 **Java 8–25** 与 **Spring Boot 2.7–3.4+ 全版本**的生产级护栏 CLI、`PostToolUse` Hook、GitHub Action（SARIF 2.1.0）、Semgrep 导出器与 Agent Skill：覆盖 JPA/事务/安全/并发生产陷阱、双向版本兼容性保护以及 `.mjg.toml` 团队规则（零第三方依赖）。
 
 [![CI](https://github.com/wkd09/modern-java-guidance/actions/workflows/ci.yml/badge.svg)](https://github.com/wkd09/modern-java-guidance/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
@@ -153,7 +153,14 @@ mjg export --format semgrep --path . -o .semgrep/modern-java.yaml
 semgrep --config .semgrep/modern-java.yaml .
 ```
 
-[`rules/semgrep/modern-java-boot3.yaml`](./rules/semgrep/modern-java-boot3.yaml) 中的全部 13 条 Java AST 规则均在 CI 中通过 `semgrep --validate` 与 `semgrep --test`（对应 [`modern-java-boot3.java`](./rules/semgrep/modern-java-boot3.java)）自动验证。
+[`rules/semgrep/modern-java-boot3.yaml`](./rules/semgrep/modern-java-boot3.yaml) 中的全部 **20 条 Java AST 规则**（13 条现代化 + 7 条生产陷阱）均在 CI 中通过 `semgrep --validate` 与 `semgrep --test` 自动验证；添加 `--profile prod` 可跳过纯风格提示。
+
+### 团队配置（`.mjg.toml`）与 `--profile prod`
+
+```bash
+mjg init --profile prod   # 关闭风格提示；检测到 *Service 层时自动推荐 ARCH-001
+mjg check . --profile prod
+```
 
 ### GitHub Action 与 SARIF 2.1.0 代码扫描（无需 AI Agent）
 
@@ -171,9 +178,10 @@ jobs:
       security-events: write
     steps:
       - uses: actions/checkout@v4
-      - uses: wkd09/modern-java-guidance@v0.3.0
+      - uses: wkd09/modern-java-guidance@v0.4.0
         with:
           path: .
+          profile: prod
           upload-sarif: "true"
 ```
 
@@ -224,27 +232,29 @@ jobs:
 | `EVAL-04` 阻塞 I/O 并发 | Java 21, Boot 3.3.4 | FAIL（检出 1 处） | **PASS**（0 告警） |
 | `EVAL-05` SequencedCollection & `java.time` | Java 21, Boot 3.3.4 | FAIL（检出 2 处） | **PASS**（0 告警） |
 | `EVAL-06` 旧版本兼容性保护 | Java 8, Boot 2.7.18 | PASS（零误报） | **PASS**（零误报） |
-| **整体通过率 (Pass Rate)** | **6 个任务** | **16.7% (1/6)** | **100.0% (6/6, +83.3 pp)** |
+| `EVAL-07` 生产陷阱（JPA `@Data`、`@Transactional private`、`BigDecimal`、`ObjectMapper`） | Java 21, Boot 3.4.0 | FAIL（检出 5 处） | **PASS**（0 告警） |
+| `EVAL-08` 双向兼容护栏（Boot 2.7 拦截 `jakarta.*`/`RestClient`/虚拟线程） | Java 11, Boot 2.7.18 | FAIL（检出 3 处） | **PASS**（0 告警） |
+| **整体通过率 (Pass Rate)** | **8 个任务** | **12.5% (1/8)** | **100.0% (8/8, +87.5 pp)** |
 
 #### 2. 与现有 Java / Spring Boot Skill 对比
 
 | Skill / 仓库 | 初始 `SKILL.md` 体积 | 可执行 CLI | 版本自动检测 | `PostToolUse` Hook | 无 IDE/MCP 依赖 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **`modern-java-guidance` (`mjg`)** | **4,960 bytes** | ✅ `mjg check` / `search` / `retrieve` / `export` | ✅ 多模块 Maven & Gradle | ✅ Antigravity & Claude | ✅ 仅 Python 标准库 |
+| **`modern-java-guidance` (`mjg`)** | **5,145 bytes** | ✅ `check` / `search` / `retrieve` / `export` / `init` | ✅ 多模块 Maven & Gradle（双向） | ✅ Antigravity & Claude | ✅ 仅 Python 标准库 |
 | **`github/awesome-copilot`** (`java-springboot` + `spring-security`) | 9,737 bytes | ❌ 仅 Markdown | ⚠️ 手动读取 | ❌ 无 | ✅ |
 | **`Amplicode/spring-skills`** (`spring-security-configuration`) | 17,344 bytes | ❌ 无 | ⚠️ 依赖 IntelliJ MCP | ❌ 无 | ❌ 依赖 IntelliJ MCP |
 | **`Santoshrt999/Java-Claude-Skills`** (`java-modernization-review`) | 20,103 bytes | ❌ 仅 Markdown | ❌ 无 | ❌ 无 | ✅ |
 
 > 在 `Santoshrt999/Java-Claude-Skills/examples` 实测：`mjg` 自动从 `pom.xml` 检测到 Java 21，并立即检出 `TradeProcessor.java:15` 的 `Executors.newFixedThreadPool(10)`（`[JAVA-010]`）。
 
-#### 3. 吞吐量与延迟（`python3 scripts/benchmark.py`，`v0.2.1`，Apple Silicon）
+#### 3. 吞吐量与延迟（`python3 scripts/benchmark.py`，`v0.4.0`，Apple Silicon）
 
 | 测试项 | 规模 / 条件 | 实测结果 |
 | :--- | :--- | :--- |
-| **仓库扫描**（`detect` + `scan_target`） | 10 / 100 / 500 / 1,000 个 Java 文件 | **3.96 ms** / **29.23 ms** / **156.78 ms** / **324.54 ms**（`0.325 ms/file`） |
-| **构建文件解析** | `pom.xml` / `build.gradle.kts` / `.java-version` | **0.072 ms** / **0.060 ms** / **0.186 ms** |
-| **`PostToolUse` Hook（进程内）** | 单个 `.java` 文件（50 次） | **p50 0.407 ms** · p95 0.932 ms · max 1.019 ms |
-| **CLI 子进程端到端延迟（`mjg hook`）** | 完整进程启动（10 次） | **中位数 37.7 ms**（35.9–66.2 ms） |
+| **仓库扫描**（`detect` + `scan_target`） | 10 / 100 / 500 / 1,000 个 Java 文件 | **8.84 ms** / **63.52 ms** / **305.98 ms** / **609.40 ms**（`0.609 ms/file`） |
+| **构建文件解析** | `pom.xml` / `build.gradle.kts` / `.java-version` | **0.137 ms** / **0.115 ms** / **0.350 ms** |
+| **`PostToolUse` Hook（进程内）** | 单个 `.java` 文件（50 次） | **p50 1.008 ms** · p95 1.195 ms · max 1.302 ms |
+| **CLI 子进程端到端延迟（`mjg hook`）** | 完整进程启动（10 次） | **中位数 75.6 ms**（71.0–237.1 ms） |
 
 ---
 

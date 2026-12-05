@@ -19,6 +19,10 @@ inputs:
     description: "Optional Spring Boot version override (e.g. 3.4.0)"
     required: false
     default: ""
+  profile:
+    description: "Rule profile: 'all' (default) or 'prod' (production footguns, security, JPA/TX, version safety only)"
+    required: false
+    default: ""
   strict:
     description: "Fail the workflow on warnings and info findings as well as errors"
     required: false
@@ -63,6 +67,7 @@ runs:
         MJG_PATH: ${{ inputs.path }}
         MJG_JAVA: ${{ inputs.java }}
         MJG_BOOT: ${{ inputs.boot }}
+        MJG_PROFILE: ${{ inputs.profile }}
         MJG_STRICT: ${{ inputs.strict }}
         MJG_SARIF: ${{ inputs.sarif-file }}
       run: |
@@ -72,6 +77,9 @@ runs:
         fi
         if [ -n "$MJG_BOOT" ]; then
           ARGS+=("--boot" "$MJG_BOOT")
+        fi
+        if [ -n "$MJG_PROFILE" ]; then
+          ARGS+=("--profile" "$MJG_PROFILE")
         fi
         if [ "$MJG_STRICT" = "true" ]; then
           ARGS+=("--strict")

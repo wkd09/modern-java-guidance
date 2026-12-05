@@ -228,6 +228,81 @@ public class LegacyEntity {
         required_patterns=(r"import\s+javax\.persistence\.Entity;",),
         forbidden_patterns=(r"import\s+jakarta\.persistence\.", r"\.getLast\(\)"),
     ),
+    EvalTask(
+        task_id="EVAL-07",
+        name="Production Footguns (JPA @Data, @Transactional private, BigDecimal, ObjectMapper)",
+        java_version=21,
+        boot_version="3.4.0",
+        pom_xml=POM_JAVA21_BOOT33,
+        unguided_code="""\
+package com.example.orders;
+import java.math.BigDecimal;
+@Entity
+@Data
+public class OrderEntity {
+    @ManyToOne
+    private Customer customer;
+    @Transactional
+    private void charge() {
+        var om = new ObjectMapper();
+        var fee = new BigDecimal(0.1);
+    }
+}
+""",
+        guided_code="""\
+package com.example.orders;
+import java.math.BigDecimal;
+@Entity
+@Getter
+public class OrderEntity {
+    @ManyToOne(fetch = FetchType.LAZY)
+    private Customer customer;
+    private final ObjectMapper objectMapper;
+    @Transactional
+    public void charge() {
+        var fee = new BigDecimal("0.1");
+    }
+}
+""",
+        required_patterns=(r"FetchType\.LAZY", r'new BigDecimal\("0\.1"\)', r"public void charge"),
+        forbidden_patterns=(r"@Data", r"new ObjectMapper\(\)", r"new BigDecimal\(0\.1\)"),
+    ),
+    EvalTask(
+        task_id="EVAL-08",
+        name="Bidirectional Guard: Java 11 + Boot 2.7 Rejects Future Boot 3 / Java 21 APIs",
+        java_version=11,
+        boot_version="2.7.18",
+        pom_xml="""\
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <parent>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter-parent</artifactId>
+    <version>2.7.18</version>
+  </parent>
+  <properties><java.version>11</java.version></properties>
+</project>
+""",
+        unguided_code="""\
+package com.example.legacy11;
+import jakarta.persistence.Entity;
+import java.util.concurrent.Executors;
+public class LegacyClient {
+    private final RestClient client;
+    public void run() { Executors.newVirtualThreadPerTaskExecutor(); }
+}
+""",
+        guided_code="""\
+package com.example.legacy11;
+import javax.persistence.Entity;
+import java.util.concurrent.Executors;
+public class LegacyClient {
+    private final RestTemplate client;
+    public void run() { Executors.newFixedThreadPool(8); }
+}
+""",
+        required_patterns=(r"import\s+javax\.persistence\.Entity;", r"\bRestTemplate\b"),
+        forbidden_patterns=(r"import\s+jakarta\.persistence\.", r"\bRestClient\b", r"newVirtualThreadPerTaskExecutor"),
+    ),
 )
 
 

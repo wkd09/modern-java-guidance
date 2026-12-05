@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 from modern_java_guidance import __version__
+from modern_java_guidance.config import generate_starter_config, load_config
 from modern_java_guidance.detector import ProjectProfile, _parse_boot_tuple, detect_project
 from modern_java_guidance.exporters import export_sarif_json, export_semgrep_yaml
 from modern_java_guidance.guides import retrieve_guide, search_guides
@@ -44,19 +45,34 @@ def _apply_profile_overrides(
             return None
     else:
         boot_ver = profile.spring_boot_version
-    return ProjectProfile(java_ver, boot_ver, profile.source_file, profile.uses_spring_security)
+    return ProjectProfile(
+        java_ver,
+        boot_ver,
+        profile.source_file,
+        profile.uses_spring_security,
+        profile.uses_webflux,
+        profile.uses_jpa,
+        profile.uses_lombok,
+    )
 
 
 def _cmd_detect(args: argparse.Namespace) -> int:
     profile = detect_project(Path(args.path))
+    cfg = load_config(Path(args.path))
     if args.json:
-        print(json.dumps(profile.to_dict(), indent=2))
+        data = profile.to_dict()
+        data["config_file"] = cfg.source_file
+        data["rule_profile"] = cfg.profile
+        print(json.dumps(data, indent=2))
     else:
         boot_str = ".".join(map(str, profile.spring_boot_version)) if profile.spring_boot_version else "none"
         java_str = str(profile.java_version) if profile.java_version is not None else f"auto-default ({profile.effective_java})"
         print(f"Java Version       : {java_str}")
         print(f"Spring Boot Version: {boot_str}")
         print(f"Spring Security    : {profile.uses_spring_security}")
+        print(f"WebFlux (only)     : {profile.uses_webflux}")
+        print(f"JPA / Lombok       : {profile.uses_jpa} / {profile.uses_lombok}")
+        print(f"Config (.mjg.toml) : {cfg.source_file or 'none'} (profile={cfg.profile})")
         print(f"Detected From      : {profile.source_file or 'none'}")
     return 0
 
@@ -71,7 +87,8 @@ def _cmd_check(args: argparse.Namespace) -> int:
     if profile is None:
         return 2
 
-    findings = scan_target(target, profile)
+    cfg = load_config(target).with_profile(args.profile)
+    findings = scan_target(target, profile, cfg)
     base_dir = target.parent if target.is_file() else target
 
     if args.sarif is not None:
@@ -112,7 +129,11 @@ def _cmd_check(args: argparse.Namespace) -> int:
 
 
 def _cmd_hook(args: argparse.Namespace) -> int:
-    code, stdout_json, stderr_msg = run_hook(args.format, strict=args.strict)
+    code, stdout_json, stderr_msg = run_hook(
+        args.format,
+        strict=args.strict,
+        profile_override=args.profile,
+    )
     if stdout_json:
         print(stdout_json)
     if stderr_msg:
@@ -160,7 +181,8 @@ def _cmd_export(args: argparse.Namespace) -> int:
     if profile is None:
         return 2
 
-    content = export_semgrep_yaml(profile)
+    cfg = load_config(Path(args.path)).with_profile(args.profile)
+    content = export_semgrep_yaml(profile, rule_profile=cfg.profile)
     if args.output:
         out_path = Path(args.output)
         out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -168,6 +190,22 @@ def _cmd_export(args: argparse.Namespace) -> int:
         print(f"Exported {args.format} rules -> {out_path}")
     else:
         print(content, end="")
+    return 0
+
+
+def _cmd_init(args: argparse.Namespace) -> int:
+    project_dir = Path(args.dir).resolve()
+    if not project_dir.is_dir():
+        print(f"Error: directory does not exist: {project_dir}", file=sys.stderr)
+        return 2
+    out_path = project_dir / ".mjg.toml"
+    if out_path.exists() and not args.force:
+        print(f"Error: {out_path} already exists (pass --force to overwrite).", file=sys.stderr)
+        return 1
+    profile = detect_project(project_dir)
+    content = generate_starter_config(project_dir, profile, selected_profile=args.profile)
+    out_path.write_text(content, encoding="utf-8")
+    print(f"Created {out_path}")
     return 0
 
 
@@ -277,6 +315,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_check.add_argument("target", help="File or directory to scan")
     p_check.add_argument("--java", type=int, help="Override detected Java version")
     p_check.add_argument("--boot", type=str, help="Override detected Spring Boot version (e.g. 3.4.0)")
+    p_check.add_argument("--profile", choices=("all", "prod"), default=None, help="Rule profile (all or prod)")
     p_check.add_argument("--json", action="store_true", help="Output JSON")
     p_check.add_argument(
         "--sarif",
@@ -291,16 +330,17 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_hook = sub.add_parser("hook", help="Run as a PostToolUse hook reading JSON from stdin.")
     p_hook.add_argument("--format", choices=("antigravity", "claude"), default="antigravity")
+    p_hook.add_argument("--profile", choices=("all", "prod"), default=None, help="Rule profile (all or prod)")
     p_hook.add_argument("--strict", action="store_true", help="Block Claude Code on warnings/info as well as errors")
     p_hook.set_defaults(func=_cmd_hook)
 
-    p_search = sub.add_parser("search", help="Search modern Java/Spring Boot pattern guides by keyword.")
+    p_search = sub.add_parser("search", help="Search Java/Spring Boot pattern & production guides by keyword.")
     p_search.add_argument("query", nargs="?", default="", help="Search keywords (omit to list all)")
     p_search.add_argument("--json", action="store_true", help="Output JSON")
     p_search.set_defaults(func=_cmd_search)
 
-    p_retrieve = sub.add_parser("retrieve", help="Retrieve full Before/After guide by ID (e.g. BOOT-002).")
-    p_retrieve.add_argument("guide_id", help="Guide ID (e.g. JAVA-010, BOOT-002)")
+    p_retrieve = sub.add_parser("retrieve", help="Retrieve full Before/After guide by ID (e.g. BOOT-002, TX-001).")
+    p_retrieve.add_argument("guide_id", help="Guide ID (e.g. JAVA-010, BOOT-002, TX-001, JPA-001)")
     p_retrieve.add_argument("--json", action="store_true", help="Output JSON")
     p_retrieve.set_defaults(func=_cmd_retrieve)
 
@@ -309,8 +349,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_export.add_argument("--path", default=".", help="Project path for auto-detecting versions (default: .)")
     p_export.add_argument("--java", type=int, help="Override detected Java version")
     p_export.add_argument("--boot", type=str, help="Override detected Spring Boot version (e.g. 3.4.0)")
+    p_export.add_argument("--profile", choices=("all", "prod"), default=None, help="Rule profile (all or prod)")
     p_export.add_argument("-o", "--output", type=str, help="Write exported rules to file instead of stdout")
     p_export.set_defaults(func=_cmd_export)
+
+    p_init = sub.add_parser("init", help="Generate a starter .mjg.toml tailored to this project.")
+    p_init.add_argument("--dir", default=".", help="Target project directory (default: .)")
+    p_init.add_argument("--profile", choices=("all", "prod"), default="all", help="Initial rule profile (default: all)")
+    p_init.add_argument("--force", action="store_true", help="Overwrite existing .mjg.toml")
+    p_init.set_defaults(func=_cmd_init)
 
     p_setup = sub.add_parser("setup", help="Install skill files and configure PostToolUse hooks.")
     p_setup.add_argument("--target", choices=("antigravity", "claude", "all"), default="antigravity")

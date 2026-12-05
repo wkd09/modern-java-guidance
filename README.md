@@ -4,7 +4,7 @@
 
 # Modern Java Guidance
 
-**Modern Java Guidance** is an Agent Skill, CLI scanner, and `PostToolUse` hook that embeds **Java 17/21/25+** and **Spring Boot 3.x+** best practices directly into your coding agents. It steers your coding agents away from Java 8 & Spring Boot 2.x legacy patterns, and toward modern, production-ready idioms.
+**Modern Java Guidance** is an all-version (**Java 8–25** & **Spring Boot 2.7–3.4+**) CLI guardrail, `PostToolUse` hook, GitHub Action (SARIF 2.1.0), Semgrep exporter, and Agent Skill. It catches **production footguns** (JPA, `@Transactional`, security, concurrency), enforces **bidirectional version compatibility** (stopping legacy regressions on Boot 3 *and* unsupported future APIs on Boot 2 / Java 11), and supports **team rules via `.mjg.toml`**.
 
 [![CI](https://github.com/wkd09/modern-java-guidance/actions/workflows/ci.yml/badge.svg)](https://github.com/wkd09/modern-java-guidance/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
@@ -53,45 +53,75 @@ Coding agents often default to **Java 8 and Spring Boot 2.x** patterns because L
 
 Even if a model knows a modern API exists, passive markdown skills alone cannot stop regressions mid-session. **Modern Java Guidance** bridges this gap with an offline CLI and `PostToolUse` guardrail, focusing on:
 
-* **Modern Java & Spring Boot APIs**: Steering models toward `SecurityFilterChain` Lambda DSL, `RestClient`, `@HttpExchange`, `record`, `sealed interface`, `SequencedCollection`, and Virtual Threads.
-* **Version-Aware Safety**: Detecting `pom.xml`, `build.gradle(.kts)`, `libs.versions.toml`, and `.java-version` so legacy Java 8 / Boot 2.x projects never receive false-positive warnings.
-* **Deterministic Post-Edit Guardrails**: Scanning every edited `.java` file in **~38 ms** (zero LLM tokens) to catch and block legacy regressions before they land.
+* **Production Footguns (All Versions)**: Catches silent outage causes across Java 8–25 & Boot 2.7–3.4+: `@Transactional`/`@Async` on `private`/`final` methods, `@Entity` + `@Data`, EAGER `@ManyToOne`, `new ObjectMapper()`, `new BigDecimal(0.1)`, SQL string concatenation, CORS `"*"` + credentials, WebFlux `.block()`, Actuator `"*"`, and prod `ddl-auto: update`.
+* **Bidirectional Version Safety**: Detects multi-module Maven/BOM, Gradle, `libs.versions.toml`, and `.java-version` — blocks legacy regressions on Boot 3 / Java 21 **and** blocks unsupported future APIs (`jakarta.*`, `RestClient`, `record`, Virtual Threads, `@MockitoBean`) on Boot 2.7 / Java 8–17 repos.
+* **Team Rules & `--profile prod`**: Configure `.mjg.toml` via `mjg init` (stdlib `tomllib`, zero deps) to skip style nits (`--profile prod`), customize severities, enforce `ARCH-001` (Controller → Repository), or add custom regex rules.
+* **Deterministic Post-Edit Guardrails**: Runs in **~1.0 ms in-process (~76 ms CLI E2E, 0 LLM tokens)** per edited `.java` / `application*.yml` file.
 
 ---
 
 ## What's Included?
 
-We cover modern **Java 17 / 21 / 25+** and **Spring Boot 3.x+** patterns. The skill is designed to be token-efficient: `SKILL.md` is only **4.8 KB**, while detailed Before/After guides are fetched on demand via `mjg search` and `mjg retrieve`.
+We cover **36 active rules, 38 on-demand guides, and 20 CI-tested Semgrep Java AST rules** across Java 8–25 and Spring Boot 2.7–3.4+. The skill stays token-efficient (`SKILL.md` is **5.0 KB**), while detailed Before/After guides are fetched on demand via `mjg search` and `mjg retrieve`.
 
 ### Core Disciplines
 
-* **🔒 Spring Security 6**: `SecurityFilterChain` `@Bean`, Lambda DSL, `authorizeHttpRequests()`, `requestMatchers()`, and `AbstractHttpConfigurer::disable`.
-* **🌐 Modern HTTP Clients**: Fluent `RestClient` and declarative `@HttpExchange` interfaces (Spring Boot 3.2+) replacing `RestTemplate`.
-* **⚡ Virtual Threads & Concurrency**: `Executors.newVirtualThreadPerTaskExecutor()` for blocking I/O workloads, with bounded-pool caveats for CPU-bound tasks.
-* **🧩 Modern Java Language**: `record`, `sealed interface`, Pattern Matching for `switch`, `SequencedCollection` (`getFirst()`, `getLast()`), `java.time`, `List.of`/`Map.of`, and `String.formatted()`.
-* **🏛️ Jakarta EE 10 & Clean DI**: `jakarta.*` migration (`persistence`, `validation`, `servlet`), constructor injection over `@Autowired` field injection, and RFC 9457 `ProblemDetail`.
-* **🛡️ Legacy Preservation**: Automatically gates rules by detected `pom.xml` / `build.gradle(.kts)` versions so Java 8/11 and Boot 2.x repos stay untouched.
+* **🚨 Production Footguns (All Versions)**: `@Transactional`/`@Async` AOP proxy traps (`TX-001`, `TX-002`, `CONC-001`), JPA `@Entity` + `@Data` & EAGER `@ManyToOne` (`JPA-001`, `JPA-002`), `new ObjectMapper()` (`SPRING-001`), `new BigDecimal(0.1)` (`JAVA-020`), SQLi concatenation & CORS crash (`SEC-001`, `SEC-002`), WebFlux `.block()` (`REACT-001`), Actuator `"*"` / prod `ddl-auto` / OSIV (`CFG-001..003`), and `e.printStackTrace()` (`OPS-001`).
+* **🔄 Bidirectional Version Safety**: Prevents legacy Java 8/Boot 2 regressions on modern repos **and** prevents AI-hallucinated future APIs (`jakarta.*`, `RestClient`, `@MockitoBean`, `record`, Virtual Threads) on Java 8/11/17 or Boot 2.7/3.1 repos (`COMPAT-001..006`).
+* **🏛️ Modern Java & Spring Boot 3.x+**: `SecurityFilterChain` Lambda DSL, `RestClient` / `@HttpExchange`, `@MockitoBean`, Micrometer/OTLP, extracted JAR Dockerfiles, Virtual Threads, `SequencedCollection`, and `java.time`.
+* **🧩 Team Config (`.mjg.toml` + `mjg init`)**: Zero-dependency `tomllib` config supporting `profile = "prod"` (no style nits), `disable`, `severity` overrides, `ARCH-001` (Controller → Repository guard), and `[[custom_rules]]`.
 
-### The full list (17 guides, 15 active scanner rules & 13 Semgrep exports)
+### The full list (38 guides, 36 active rules & 20 Semgrep exports)
 
-**10 of the 15 active rules are silent in `javac`** (valid code/configs that build with zero compiler warnings), while the other 5 catch broken/deprecated Boot 3 APIs in **~38 ms** before waiting on a 10–30 s Maven/Gradle build.
+**Most rules catch production bugs & silent legacy idioms that `javac` compiles with zero warnings**, while compile/deprecation rules catch breakages inside the edit loop before waiting on a 10–30 s Maven/Gradle build.
 
 <details>
-<summary>Browse all guides, compiler overlap, & version-gated rules</summary>
+<summary>Browse all 38 guides, production footguns, bidirectional compat guards & modernization rules</summary>
 
-#### Java 17 / 21 / 25+ (`JAVA-*`)
+#### Production Footguns — All Java & Spring Boot Versions (`TX-*`, `CONC-*`, `JPA-*`, `SPRING-*`, `SEC-*`, `REACT-*`, `CFG-*`, `OPS-*`, `JAVA-020`)
+
+| Rule / Guide | Severity | Caught by `javac`? | Pattern Prevented → Safe Alternative |
+| :--- | :--- | :--- | :--- |
+| [`TX-001`](./src/modern_java_guidance/guides.py) | `error` | **No (silent)** | `@Transactional` on `private` / `final` method → `public` non-final bean method |
+| [`TX-002`](./src/modern_java_guidance/guides.py) | `warning` | **No (silent)** | `@Transactional` throwing JDK checked exceptions without `rollbackFor` → `rollbackFor = Exception.class` |
+| [`CONC-001`](./src/modern_java_guidance/guides.py) | `error` | **No (silent)** | `@Async` on `private` / `final` method → `public` non-final method on a separate bean |
+| [`JPA-001`](./src/modern_java_guidance/guides.py) | `error` | **No (silent)** | Lombok `@Data` on JPA `@Entity` → `@Getter` / `@Setter` |
+| [`JPA-002`](./src/modern_java_guidance/guides.py) | `warning` | **No (silent)** | `@ManyToOne` / `@OneToOne` without `FetchType.LAZY` → explicit `fetch = FetchType.LAZY` |
+| [`SPRING-001`](./src/modern_java_guidance/guides.py) | `warning` | **No (silent)** | `new ObjectMapper()` in Spring services (skips tests) → inject Spring `ObjectMapper` bean |
+| [`JAVA-020`](./src/modern_java_guidance/guides.py) | `error` | **No (silent)** | `new BigDecimal(0.1)` double literal → `new BigDecimal("0.1")` / `BigDecimal.valueOf(...)` |
+| [`SEC-001`](./src/modern_java_guidance/guides.py) | `error` | **No (silent)** | Dynamic SQL string concatenation in `JdbcTemplate` / `createNativeQuery` → parameterized queries |
+| [`SEC-002`](./src/modern_java_guidance/guides.py) | `error` | **No (silent)** | CORS `allowedOrigins("*")` + `allowCredentials(true)` → explicit origins or `allowedOriginPatterns` |
+| [`REACT-001`](./src/modern_java_guidance/guides.py) | `error` | **No (silent)** | `.block()` in WebFlux-only apps (skips MVC & tests) → reactive `flatMap` / `map` |
+| [`OPS-001`](./src/modern_java_guidance/guides.py) | `warning` | **No (silent)** | `e.printStackTrace()` in `src/main/java` → SLF4J `log.error("msg", e)` |
+| [`CFG-001`](./src/modern_java_guidance/guides.py) | `error` | **No (silent)** | Actuator `exposure.include: "*"` in prod config → explicit allowlist (`health,info,prometheus`) |
+| [`CFG-002`](./src/modern_java_guidance/guides.py) | `error` | **No (silent)** | Prod `ddl-auto: update/create/create-drop` → `validate` + Flyway/Liquibase |
+| [`CFG-003`](./src/modern_java_guidance/guides.py) | `warning` | **No (silent)** | Explicit `spring.jpa.open-in-view: true` → `open-in-view: false` |
+| [`ARCH-001`](./src/modern_java_guidance/guides.py) | `warning` *(opt-in)* | **No (silent)** | `@Controller`/`@RestController` injecting `*Repository` directly → delegate to `@Service` |
+
+#### Bidirectional Compatibility Guards — Protects Older Java / Boot Repos (`COMPAT-*`)
+
+| Rule / Guide | Active When | Caught by `javac`? | Blocked Unsupported Future API |
+| :--- | :--- | :--- | :--- |
+| [`COMPAT-001`](./src/modern_java_guidance/guides.py) | Boot `< 3.0` | Compile error | `import jakarta.{persistence,validation,servlet,...}.*` |
+| [`COMPAT-002`](./src/modern_java_guidance/guides.py) | Boot `< 3.2` | Compile error | `RestClient`, `@HttpExchange` / `@GetExchange` / `@PostExchange` |
+| [`COMPAT-003`](./src/modern_java_guidance/guides.py) | Boot `< 3.4` | Compile error | `@MockitoBean` / `@MockitoSpyBean` |
+| [`COMPAT-004`](./src/modern_java_guidance/guides.py) | Java `< 21` | Compile error | `newVirtualThreadPerTaskExecutor()`, `Thread.ofVirtual()`, `SequencedCollection` |
+| [`COMPAT-005`](./src/modern_java_guidance/guides.py) | Java `< 16 / 17` | Compile error | `record` (`< 16`), `sealed class/interface` (`< 17`) |
+| [`COMPAT-006`](./src/modern_java_guidance/guides.py) | Java `< 15 / 16` | Compile error | `"..." .formatted(...)` (`< 15`), `.stream()...toList()` (`< 16`) |
+
+#### Java 17 / 21 / 25+ Modernization (`JAVA-*`)
 
 | Rule / Guide | Min Version | Caught by `javac`? | Legacy → Modern Replacement |
 | :--- | :--- | :--- | :--- |
 | [`JAVA-001`](./src/modern_java_guidance/guides.py) | Java 8+ (scan 16+) | **No (silent)** | `new Date()` / `Calendar.getInstance()` / `SimpleDateFormat` → `java.time` (`Instant`, `LocalDate`, `DateTimeFormatter`) |
 | [`JAVA-002`](./src/modern_java_guidance/guides.py) | Java 9+ (scan 16+) | **No (silent)** | `Collections.unmodifiableList(Arrays.asList(...))` → `List.of` / `Set.of` / `Map.of` |
-| [`JAVA-003`](./src/modern_java_guidance/guides.py) | Java 15+ (scan 16+) | **No (silent)** | `String.format(...)` (without explicit `Locale`) → `"..." .formatted(...)` |
-| [`JAVA-004`](./src/modern_java_guidance/guides.py) | Java 16+ | **No (silent)** | `.collect(Collectors.toList())` → `Stream.toList()` |
+| [`JAVA-003`](./src/modern_java_guidance/guides.py) | Java 15+ (scan 16+) | **No (silent)** *(off in `prod`)* | `String.format(...)` (without explicit `Locale`) → `"..." .formatted(...)` |
+| [`JAVA-004`](./src/modern_java_guidance/guides.py) | Java 16+ | **No (silent)** *(off in `prod`)* | `.collect(Collectors.toList())` → `Stream.toList()` |
 | [`JAVA-010`](./src/modern_java_guidance/guides.py) | Java 21+ | **No (silent)** | `Executors.newFixedThreadPool` / `newCachedThreadPool` → `Executors.newVirtualThreadPerTaskExecutor()` (blocking I/O) |
 | [`JAVA-011`](./src/modern_java_guidance/guides.py) | Java 21+ | **No (silent)** | `list.get(list.size() - 1)` → `SequencedCollection.getLast()` |
 | [`JAVA-012`](./src/modern_java_guidance/guides.py) | Java 21+ *(guide)* | **No (silent)** | Verbose POJOs / `instanceof` casts → `record`, `sealed interface`, Pattern Matching for `switch` |
 
-#### Spring Boot 3.x+ & Security 6 (`BOOT-*`)
+#### Spring Boot 3.x+ & Security 6 Modernization (`BOOT-*`)
 
 | Rule / Guide | Min Version | Caught by `javac`? | Legacy → Modern Replacement |
 | :--- | :--- | :--- | :--- |
@@ -104,7 +134,7 @@ We cover modern **Java 17 / 21 / 25+** and **Spring Boot 3.x+** patterns. The sk
 | [`BOOT-007`](./src/modern_java_guidance/guides.py) | Boot 3.0+ *(guide)* | **No (silent)** | Custom ad-hoc error payloads → RFC 9457 `ProblemDetail` in `@RestControllerAdvice` |
 | [`BOOT-008`](./src/modern_java_guidance/guides.py) | Boot 3.4+ | `@Deprecated` *(build-time)* | `@MockBean` / `@SpyBean` → `@MockitoBean` / `@MockitoSpyBean` |
 | [`BOOT-009`](./src/modern_java_guidance/guides.py) | Boot 3.0+ *(build file)* | **No (silent)** | `spring-cloud-starter-sleuth` → Micrometer Tracing + OpenTelemetry OTLP |
-| [`BOOT-010`](./src/modern_java_guidance/guides.py) | Boot 3.3+ *(Dockerfile)* | **No (silent)** | Unextracted fat-JAR `java -jar app.jar` → `-Djarmode=tools ... extract`, Buildpacks, or AppCDS |
+| [`BOOT-010`](./src/modern_java_guidance/guides.py) | Boot 3.3+ *(Dockerfile)* | **No (silent)** *(off in `prod`)* | Unextracted fat-JAR `java -jar app.jar` → `-Djarmode=tools ... extract`, Buildpacks, or AppCDS |
 
 </details>
 
@@ -153,11 +183,20 @@ mjg export --format semgrep --path . -o .semgrep/modern-java.yaml
 semgrep --config .semgrep/modern-java.yaml .
 ```
 
-All 13 Semgrep Java AST rules in [`rules/semgrep/modern-java-boot3.yaml`](./rules/semgrep/modern-java-boot3.yaml) are validated and unit-tested (`semgrep --validate` + `semgrep --test` against [`modern-java-boot3.java`](./rules/semgrep/modern-java-boot3.java)) in CI on every push.
+All 20 Semgrep Java AST rules in [`rules/semgrep/modern-java-boot3.yaml`](./rules/semgrep/modern-java-boot3.yaml) (13 modernization + 7 production footguns) are validated and unit-tested (`semgrep --validate` + `semgrep --test` against [`modern-java-boot3.java`](./rules/semgrep/modern-java-boot3.java)) in CI on every push. Pass `--profile prod` to omit style-only rules.
+
+### Team Configuration (`.mjg.toml`) & `--profile prod`
+
+Generate a tailored `.mjg.toml` (parsed via Python 3.11+ stdlib `tomllib`, zero external dependencies):
+
+```bash
+mjg init --profile prod   # disables style nits; enables ARCH-001 if a *Service layer exists
+mjg check . --profile prod
+```
 
 ### GitHub Action & SARIF 2.1.0 Code Scanning (No AI Agent Required)
 
-Enforce modern Java 17/21+ and Spring Boot 3.x+ rules on every PR using the built-in composite [`action.yml`](./action.yml) with native **GitHub Code Scanning (SARIF 2.1.0)** support:
+Enforce production footgun, bidirectional version safety, and modernization rules on every PR using the built-in composite [`action.yml`](./action.yml) with native **GitHub Code Scanning (SARIF 2.1.0)** support:
 
 ```yaml
 name: Modern Java Check
@@ -171,9 +210,10 @@ jobs:
       security-events: write
     steps:
       - uses: actions/checkout@v4
-      - uses: wkd09/modern-java-guidance@v0.3.0
+      - uses: wkd09/modern-java-guidance@v0.4.0
         with:
           path: .
+          profile: prod
           upload-sarif: "true"
 ```
 
@@ -236,27 +276,29 @@ Modeled after `GoogleChrome/modern-web-guidance`, we maintain an automated asser
 | `EVAL-04` Blocking I/O Concurrency | Java 21, Boot 3.3.4 | FAIL (1 finding) | **PASS** (0 findings) |
 | `EVAL-05` SequencedCollection & `java.time` | Java 21, Boot 3.3.4 | FAIL (2 findings) | **PASS** (0 findings) |
 | `EVAL-06` Legacy Compatibility Preservation | Java 8, Boot 2.7.18 | PASS (0 false positives) | **PASS** (0 false positives) |
-| **Overall Pass Rate** | **6 tasks** | **16.7% (1/6)** | **100.0% (6/6, +83.3 pp)** |
+| `EVAL-07` Production Footguns (JPA `@Data`, `@Transactional private`, `BigDecimal`, `ObjectMapper`) | Java 21, Boot 3.4.0 | FAIL (5 findings) | **PASS** (0 findings) |
+| `EVAL-08` Bidirectional Guard (Boot 2.7 rejects `jakarta.*`/`RestClient`/Virtual Threads) | Java 11, Boot 2.7.18 | FAIL (3 findings) | **PASS** (0 findings) |
+| **Overall Pass Rate** | **8 tasks** | **12.5% (1/8)** | **100.0% (8/8, +87.5 pp)** |
 
 #### 2. Comparison with Existing Java & Spring Boot Skills
 
 | Skill / Repo | Initial `SKILL.md` Size | Executable CLI | Auto Version Detect | `PostToolUse` Hook | Zero IDE/MCP Deps |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **`modern-java-guidance` (`mjg`)** | **4,960 bytes** | ✅ `mjg check` / `search` / `retrieve` / `export` | ✅ Multi-module Maven & Gradle | ✅ Antigravity & Claude | ✅ Python stdlib only |
+| **`modern-java-guidance` (`mjg`)** | **5,145 bytes** | ✅ `check` / `search` / `retrieve` / `export` / `init` | ✅ Multi-module Maven & Gradle (bidirectional) | ✅ Antigravity & Claude | ✅ Python stdlib only |
 | **`github/awesome-copilot`** (`java-springboot` + `spring-security`) | 9,737 bytes | ❌ Markdown only | ⚠️ Manual read | ❌ None | ✅ |
 | **`Amplicode/spring-skills`** (`spring-security-configuration`) | 17,344 bytes | ❌ None | ⚠️ IntelliJ MCP | ❌ None | ❌ Requires IntelliJ MCP |
 | **`Santoshrt999/Java-Claude-Skills`** (`java-modernization-review`) | 20,103 bytes | ❌ Markdown only | ❌ None | ❌ None | ✅ |
 
 > Verified on `Santoshrt999/Java-Claude-Skills/examples`: `mjg` automatically detected Java 21 from `pom.xml` and flagged `TradeProcessor.java:15` (`Executors.newFixedThreadPool(10)` → `[JAVA-010]`).
 
-#### 3. Throughput & Latency (`python3 scripts/benchmark.py`, `v0.2.1`, Apple Silicon)
+#### 3. Throughput & Latency (`python3 scripts/benchmark.py`, `v0.4.0`, Apple Silicon)
 
 | Benchmark | Workload | Result |
 | :--- | :--- | :--- |
-| **Repo scan** (`detect` + `scan_target`) | 10 / 100 / 500 / 1,000 Java files | **3.96 ms** / **29.23 ms** / **156.78 ms** / **324.54 ms** (`0.325 ms/file`) |
-| **Build file detection** | `pom.xml` / `build.gradle.kts` / `.java-version` | **0.072 ms** / **0.060 ms** / **0.186 ms** |
-| **`PostToolUse` hook (in-process)** | Single `.java` file (50 runs) | **p50 0.407 ms** · p95 0.932 ms · max 1.019 ms |
-| **CLI subprocess E2E (`mjg hook`)** | Full process spawn (10 runs) | **37.7 ms median** (35.9–66.2 ms) |
+| **Repo scan** (`detect` + `scan_target`) | 10 / 100 / 500 / 1,000 Java files | **8.84 ms** / **63.52 ms** / **305.98 ms** / **609.40 ms** (`0.609 ms/file`) |
+| **Build file detection** | `pom.xml` / `build.gradle.kts` / `.java-version` | **0.137 ms** / **0.115 ms** / **0.350 ms** |
+| **`PostToolUse` hook (in-process)** | Single `.java` file (50 runs) | **p50 1.008 ms** · p95 1.195 ms · max 1.302 ms |
+| **CLI subprocess E2E (`mjg hook`)** | Full process spawn (10 runs) | **75.6 ms median** (71.0–237.1 ms) |
 
 ---
 

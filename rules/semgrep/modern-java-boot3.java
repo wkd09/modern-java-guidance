@@ -139,4 +139,57 @@ public class LegacySecurityConfig extends WebSecurityConfigurerAdapter {
             )
             .build();
     }
+
+    // --- Production Footguns (Version-Independent) ---
+
+    // ruleid: mjg-tx-001-transactional-private-final
+    @Transactional
+    private void brokenPrivateTx() {}
+
+    // ok: mjg-tx-001-transactional-private-final
+    @Transactional
+    public void validPublicTx() {}
+
+    // ruleid: mjg-conc-001-async-private-final
+    @Async
+    private void brokenPrivateAsync() {}
+
+    // ok: mjg-conc-001-async-private-final
+    @Async
+    public void validPublicAsync() {}
+
+    public void prodFootgunSnippets() {
+        // ruleid: mjg-spring-001-new-objectmapper
+        var mapper = new ObjectMapper();
+        // ruleid: mjg-java-020-bigdecimal-double
+        var badMoney = new BigDecimal(0.1);
+        // ok: mjg-java-020-bigdecimal-double
+        var goodMoney = new BigDecimal("0.1");
+
+        try {
+            mapper.toString();
+        } catch (Exception e) {
+            // ruleid: mjg-ops-001-printstacktrace
+            e.printStackTrace();
+        }
+    }
 }
+
+// ruleid: mjg-jpa-001-entity-lombok-data
+@Entity
+@Data
+class BadJpaEntity {
+    // ruleid: mjg-jpa-002-manytoone-eager-default
+    @ManyToOne
+    private Object owner;
+
+    // ok: mjg-jpa-002-manytoone-eager-default
+    @ManyToOne(fetch = FetchType.LAZY)
+    private Object lazyOwner;
+}
+
+// ok: mjg-jpa-001-entity-lombok-data
+@Entity
+@Getter
+class GoodJpaEntity {}
+

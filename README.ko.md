@@ -4,7 +4,7 @@
 
 # Modern Java Guidance
 
-**Modern Java Guidance**는 **Java 17/21/25+** 및 **Spring Boot 3.x+** 모범 사례를 AI 코딩 에이전트에 직접 내장하는 에이전트 스킬 · CLI 스캐너 · `PostToolUse` 훅입니다. 에이전트가 Java 8 및 Spring Boot 2.x 레거시 패턴을 버리고 현대적인 프로덕션 코드를 작성하도록 유도합니다.
+**Modern Java Guidance**는 **Java 8–25** 및 **Spring Boot 2.7–3.4+ 전 버전**을 지원하는 실무 장애 예방 가드레일 CLI · `PostToolUse` 훅 · GitHub Action(SARIF 2.1.0) · Semgrep 내보내기 · 에이전트 스킬입니다. JPA·`@Transactional`·보안·동시성 프로덕션 지뢰 탐지, 신/구버전 양방향 호환성 보호, `.mjg.toml` 팀 규칙을 외부 의존성 0개로 제공합니다.
 
 [![CI](https://github.com/wkd09/modern-java-guidance/actions/workflows/ci.yml/badge.svg)](https://github.com/wkd09/modern-java-guidance/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
@@ -61,20 +61,17 @@ uvx --from git+https://github.com/wkd09/modern-java-guidance.git mjg check .
 
 ## What's Included?
 
-최신 **Java 17 / 21 / 25+**와 **Spring Boot 3.x+** 핵심 패턴을 다룹니다. 토큰 효율성을 위해 `SKILL.md`는 **4.8 KB**로 최소화하고, 상세 Before/After 가이드는 `mjg search` 및 `mjg retrieve`로 필요할 때만 조회합니다.
+**36개 활성 규칙 · 38종 온디맨드 가이드 · 20개 Semgrep Java AST 규칙**을 Java 8–25 및 Spring Boot 2.7–3.4+ 전 버전에 걸쳐 제공합니다. `SKILL.md`는 **5.0 KB**로 간결하게 유지하고, 상세 가이드는 `mjg search` / `mjg retrieve`로 온디맨드 조회합니다.
 
-### Core Disciplines
+### 핵심 3축
 
-* **🔒 Spring Security 6**: `SecurityFilterChain` `@Bean`, Lambda DSL, `authorizeHttpRequests()`, `requestMatchers()`, `AbstractHttpConfigurer::disable`.
-* **🌐 모던 HTTP 클라이언트**: `RestTemplate` 대신 플루언트 `RestClient` 및 선언형 `@HttpExchange` 인터페이스(Spring Boot 3.2+).
-* **⚡ Virtual Threads & 동시성**: 블로킹 I/O용 `Executors.newVirtualThreadPerTaskExecutor()` (CPU 바운드 작업 시 제한된 풀 유지 주의사항 포함).
-* **🧩 모던 Java 문법**: `record`, `sealed interface`, `switch` 패턴 매칭, `SequencedCollection` (`getFirst()`, `getLast()`), `java.time`, `List.of`/`Map.of`, `String.formatted()`.
-* **🏛️ Jakarta EE 10 & 깔끔한 DI**: `jakarta.*` 마이그레이션, `@Autowired` 필드 주입 대신 생성자 주입, RFC 9457 `ProblemDetail`.
-* **🛡️ 레거시 호환성 보존**: `pom.xml`/`build.gradle(.kts)`가 Java 8/11 또는 Boot 2.x를 타겟으로 하면 Java 21 / Boot 3+ 규칙을 자동으로 비활성화합니다.
+* **🚨 전 버전 프로덕션 지뢰 (14종)**: `@Transactional`/`@Async` `private`/`final` (`TX-001`, `CONC-001`), Checked 예외 `rollbackFor` 누락 (`TX-002`), JPA `@Entity`+`@Data` & EAGER `@ManyToOne` (`JPA-001`, `JPA-002`), `new ObjectMapper()` (`SPRING-001`), `new BigDecimal(0.1)` (`JAVA-020`), SQLi 문자열 결합 & CORS 기동 크래시 (`SEC-001`, `SEC-002`), WebFlux `.block()` (`REACT-001`), Actuator `"*"` / 운영 `ddl-auto` / `open-in-view: true` (`CFG-001..003`), `e.printStackTrace()` (`OPS-001`).
+* **🔄 양방향 버전 호환 가드 (6종 + 현대화 15종)**: Boot 3 / Java 21 레포에서는 구버전 회귀를 차단하고, **Boot 2.7 / Java 8·11·17 레포에서는 AI가 함부로 쓰는 미래 API(`jakarta.*`, `RestClient`, `@MockitoBean`, `record`, Virtual Threads)를 즉시 차단**합니다 (`COMPAT-001..006`).
+* **🧩 팀 규칙 & `--profile prod` (`.mjg.toml` + `mjg init`)**: Python 3.11 내장 `tomllib` 기반으로 `profile = "prod"`(스타일 경고 제외), 규칙 비활성화/심각도 변경, `ARCH-001`(Controller→Repository 금지), 팀 전용 `[[custom_rules]]`를 지원합니다.
 
-### 전체 목록 (온디맨드 가이드 17종 · 스캐너 규칙 15종 · Semgrep 13종)
+### 전체 목록 (가이드 38종 · 활성 규칙 36종 · Semgrep 20종)
 
-**활성 규칙 15개 중 10개는 `javac`가 경고 없이 통과시키는 침묵(silent) 패턴**이며, 나머지 5개도 10–30초짜리 Maven/Gradle 빌드 전에 **~38 ms** 만에 즉시 차단합니다.
+상세 전체 목록은 영문 [README.md](./README.md) 또는 `mjg search` 명령으로 오프라인에서 즉시 검색할 수 있습니다.
 
 <details>
 <summary>모든 가이드, 컴파일러 중복 여부, 및 버전 게이팅 규칙 보기</summary>
@@ -153,7 +150,14 @@ mjg export --format semgrep --path . -o .semgrep/modern-java.yaml
 semgrep --config .semgrep/modern-java.yaml .
 ```
 
-[`rules/semgrep/modern-java-boot3.yaml`](./rules/semgrep/modern-java-boot3.yaml)의 13개 Java AST 규칙은 모두 CI에서 `semgrep --validate`와 `semgrep --test`([`modern-java-boot3.java`](./rules/semgrep/modern-java-boot3.java))로 자동 검증됩니다.
+[`rules/semgrep/modern-java-boot3.yaml`](./rules/semgrep/modern-java-boot3.yaml)의 **20개 Java AST 규칙**(현대화 13종 + 프로덕션 지뢰 7종)은 모두 CI에서 `semgrep --validate`와 `semgrep --test`([`modern-java-boot3.java`](./rules/semgrep/modern-java-boot3.java))로 자동 검증됩니다. `--profile prod`를 넘기면 스타일 규칙을 제외하고 내보냅니다.
+
+### 팀 설정 (`.mjg.toml`) & `--profile prod`
+
+```bash
+mjg init --profile prod   # 스타일 경고 제외, *Service 계층 감지 시 ARCH-001 자동 제안
+mjg check . --profile prod
+```
 
 ### GitHub Action & SARIF 2.1.0 코드 스캐닝 (일반 Spring Boot 팀 CI용)
 
@@ -171,9 +175,10 @@ jobs:
       security-events: write
     steps:
       - uses: actions/checkout@v4
-      - uses: wkd09/modern-java-guidance@v0.3.0
+      - uses: wkd09/modern-java-guidance@v0.4.0
         with:
           path: .
+          profile: prod
           upload-sarif: "true"
 ```
 
@@ -224,27 +229,29 @@ jobs:
 | `EVAL-04` 블로킹 I/O 동시성 | Java 21, Boot 3.3.4 | FAIL (1건 검출) | **PASS** (0건) |
 | `EVAL-05` SequencedCollection & `java.time` | Java 21, Boot 3.3.4 | FAIL (2건 검출) | **PASS** (0건) |
 | `EVAL-06` 레거시 호환성 보존 | Java 8, Boot 2.7.18 | PASS (오탐 0건) | **PASS** (오탐 0건) |
-| **전체 통과율 (Pass Rate)** | **6개 태스크** | **16.7% (1/6)** | **100.0% (6/6, +83.3%p)** |
+| `EVAL-07` 프로덕션 지뢰 (JPA `@Data`, `@Transactional private`, `BigDecimal`, `ObjectMapper`) | Java 21, Boot 3.4.0 | FAIL (5건 검출) | **PASS** (0건) |
+| `EVAL-08` 양방향 가드 (Boot 2.7에서 `jakarta.*`/`RestClient`/Virtual Threads 차단) | Java 11, Boot 2.7.18 | FAIL (3건 검출) | **PASS** (0건) |
+| **전체 통과율 (Pass Rate)** | **8개 태스크** | **12.5% (1/8)** | **100.0% (8/8, +87.5%p)** |
 
 #### 2. 기존 Java / Spring Boot 스킬 비교
 
 | 스킬 / 저장소 | 초기 `SKILL.md` 크기 | 실행형 CLI | 버전 자동 감지 | `PostToolUse` 훅 | IDE/MCP 무의존 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **`modern-java-guidance` (`mjg`)** | **4,960 bytes** | ✅ `mjg check` / `search` / `retrieve` / `export` | ✅ 멀티모듈 Maven & Gradle | ✅ Antigravity & Claude | ✅ Python 표준 라이브러리만 |
+| **`modern-java-guidance` (`mjg`)** | **5,145 bytes** | ✅ `check` / `search` / `retrieve` / `export` / `init` | ✅ 멀티모듈 Maven & Gradle (양방향) | ✅ Antigravity & Claude | ✅ Python 표준 라이브러리만 |
 | **`github/awesome-copilot`** (`java-springboot` + `spring-security`) | 9,737 bytes | ❌ 마크다운만 | ⚠️ 수동 읽기 | ❌ 없음 | ✅ |
 | **`Amplicode/spring-skills`** (`spring-security-configuration`) | 17,344 bytes | ❌ 없음 | ⚠️ IntelliJ MCP | ❌ 없음 | ❌ IntelliJ MCP 필수 |
 | **`Santoshrt999/Java-Claude-Skills`** (`java-modernization-review`) | 20,103 bytes | ❌ 마크다운만 | ❌ 없음 | ❌ 없음 | ✅ |
 
 > `Santoshrt999/Java-Claude-Skills/examples` 실측: `mjg`가 `pom.xml`에서 Java 21을 자동 감지하고 `TradeProcessor.java:15`의 `Executors.newFixedThreadPool(10)` (`[JAVA-010]`)을 즉시 검출했습니다.
 
-#### 3. 처리량 및 지연시간 (`python3 scripts/benchmark.py`, `v0.2.1`, Apple Silicon)
+#### 3. 처리량 및 지연시간 (`python3 scripts/benchmark.py`, `v0.4.0`, Apple Silicon)
 
 | 벤치마크 | 규모 / 조건 | 실측 결과 |
 | :--- | :--- | :--- |
-| **저장소 스캔** (`detect` + `scan_target`) | 10 / 100 / 500 / 1,000개 Java 파일 | **3.96 ms** / **29.23 ms** / **156.78 ms** / **324.54 ms** (`0.325 ms/file`) |
-| **빌드 파일 버전 감지** | `pom.xml` / `build.gradle.kts` / `.java-version` | **0.072 ms** / **0.060 ms** / **0.186 ms** |
-| **`PostToolUse` 훅 (인프로세스)** | 단일 `.java` 파일 (50회) | **p50 0.407 ms** · p95 0.932 ms · max 1.019 ms |
-| **CLI 서브프로세스 E2E (`mjg hook`)** | 전체 프로세스 실행 (10회) | **중앙값 37.7 ms** (35.9–66.2 ms) |
+| **저장소 스캔** (`detect` + `scan_target`) | 10 / 100 / 500 / 1,000개 Java 파일 | **8.84 ms** / **63.52 ms** / **305.98 ms** / **609.40 ms** (`0.609 ms/file`) |
+| **빌드 파일 버전 감지** | `pom.xml` / `build.gradle.kts` / `.java-version` | **0.137 ms** / **0.115 ms** / **0.350 ms** |
+| **`PostToolUse` 훅 (인프로세스)** | 단일 `.java` 파일 (50회) | **p50 1.008 ms** · p95 1.195 ms · max 1.302 ms |
+| **CLI 서브프로세스 E2E (`mjg hook`)** | 전체 프로세스 실행 (10회) | **중앙값 75.6 ms** (71.0–237.1 ms) |
 
 ---
 

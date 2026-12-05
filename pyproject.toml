@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "modern-java-guidance"
-version = "0.3.0"
-description = "Version-aware CLI scanner, Post-Edit Hook, GitHub Action (SARIF), Semgrep exporter, and Agent Skill for modern Java 17/21/25+ and Spring Boot 3.x+."
+version = "0.4.0"
+description = "All-version (Java 8-25, Spring Boot 2.7-3.4+) production guardrail CLI, Post-Edit Hook, GitHub Action (SARIF), Semgrep exporter, and Agent Skill."
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.11"

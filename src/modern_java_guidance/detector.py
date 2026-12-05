@@ -1,4 +1,4 @@
-"""Detect Java and Spring Boot versions from project build files."""
+"""Detect Java, Spring Boot, and key Spring stack signals from project build files."""
 
 from __future__ import annotations
 
@@ -14,6 +14,9 @@ class ProjectProfile:
     spring_boot_version: tuple[int, int, int] | None
     source_file: str | None
     uses_spring_security: bool = False
+    uses_webflux: bool = False
+    uses_jpa: bool = False
+    uses_lombok: bool = False
 
     @property
     def effective_java(self) -> int:
@@ -34,7 +37,24 @@ class ProjectProfile:
             ),
             "source_file": self.source_file,
             "uses_spring_security": self.uses_spring_security,
+            "uses_webflux": self.uses_webflux,
+            "uses_jpa": self.uses_jpa,
+            "uses_lombok": self.uses_lombok,
         }
+
+
+def _scan_stack_signals(text: str) -> tuple[bool, bool, bool, bool, bool]:
+    """Return (uses_security, has_webflux, has_mvc, uses_jpa, uses_lombok)."""
+    uses_security = "spring-boot-starter-security" in text or "spring-security" in text
+    has_webflux = "spring-boot-starter-webflux" in text or "spring-webflux" in text
+    has_mvc = bool(re.search(r"spring-boot-starter-web(?![a-zA-Z0-9-])", text)) or "spring-webmvc" in text
+    uses_jpa = (
+        "spring-boot-starter-data-jpa" in text
+        or "spring-data-jpa" in text
+        or "hibernate-core" in text
+    )
+    uses_lombok = "org.projectlombok" in text or bool(re.search(r"['\":]lombok['\":\s]", text))
+    return uses_security, has_webflux, has_mvc, uses_jpa, uses_lombok
 
 
 def _parse_java_int(raw: str | None) -> int | None:
@@ -69,21 +89,32 @@ def _resolve_maven_prop(raw: str | None, props: dict[str, str]) -> str | None:
     return val
 
 
-def _detect_from_pom(pom_path: Path) -> ProjectProfile:
+def _detect_from_pom(pom_path: Path) -> tuple[ProjectProfile, bool, bool]:
     text = pom_path.read_text(encoding="utf-8", errors="replace")
-    uses_security = "spring-boot-starter-security" in text or "spring-security" in text
+    uses_security, has_webflux, has_mvc, uses_jpa, uses_lombok = _scan_stack_signals(text)
     java_ver: int | None = None
     boot_ver: tuple[int, int, int] | None = None
 
     try:
         root = ET.fromstring(text)
     except ET.ParseError:
-        return ProjectProfile(None, None, str(pom_path), uses_security)
+        return (
+            ProjectProfile(
+                None,
+                None,
+                str(pom_path),
+                uses_security,
+                has_webflux and not has_mvc,
+                uses_jpa,
+                uses_lombok,
+            ),
+            has_webflux,
+            has_mvc,
+        )
 
     def strip_ns(tag: str) -> str:
         return tag.split("}", 1)[-1]
 
-    # Pass 1: collect <properties> so ${...} placeholders resolve reliably
     props: dict[str, str] = {}
     for elem in root.iter():
         if strip_ns(elem.tag) == "properties":
@@ -105,7 +136,6 @@ def _detect_from_pom(pom_path: Path) -> ProjectProfile:
                 boot_ver = parsed_boot
                 break
 
-    # Pass 2: inspect <parent>, <dependency> (including BOM in <dependencyManagement>), and compiler config
     for elem in root.iter():
         tag = strip_ns(elem.tag)
         if tag == "parent":
@@ -139,12 +169,24 @@ def _detect_from_pom(pom_path: Path) -> ProjectProfile:
             if parsed is not None:
                 java_ver = parsed
 
-    return ProjectProfile(java_ver, boot_ver, str(pom_path), uses_security)
+    return (
+        ProjectProfile(
+            java_ver,
+            boot_ver,
+            str(pom_path),
+            uses_security,
+            has_webflux and not has_mvc,
+            uses_jpa,
+            uses_lombok,
+        ),
+        has_webflux,
+        has_mvc,
+    )
 
 
-def _detect_from_version_catalog(toml_path: Path) -> ProjectProfile:
+def _detect_from_version_catalog(toml_path: Path) -> tuple[ProjectProfile, bool, bool]:
     text = toml_path.read_text(encoding="utf-8", errors="replace")
-    uses_security = "spring-boot-starter-security" in text or "spring-security" in text
+    uses_security, has_webflux, has_mvc, uses_jpa, uses_lombok = _scan_stack_signals(text)
     java_ver: int | None = None
     boot_ver: tuple[int, int, int] | None = None
 
@@ -164,16 +206,27 @@ def _detect_from_version_catalog(toml_path: Path) -> ProjectProfile:
     if m_java:
         java_ver = _parse_java_int(m_java.group(1))
 
-    return ProjectProfile(java_ver, boot_ver, str(toml_path), uses_security)
+    return (
+        ProjectProfile(
+            java_ver,
+            boot_ver,
+            str(toml_path),
+            uses_security,
+            has_webflux and not has_mvc,
+            uses_jpa,
+            uses_lombok,
+        ),
+        has_webflux,
+        has_mvc,
+    )
 
 
-def _detect_from_gradle(gradle_path: Path) -> ProjectProfile:
+def _detect_from_gradle(gradle_path: Path) -> tuple[ProjectProfile, bool, bool]:
     text = gradle_path.read_text(encoding="utf-8", errors="replace")
-    uses_security = "spring-boot-starter-security" in text or "spring-security" in text
+    uses_security, has_webflux, has_mvc, uses_jpa, uses_lombok = _scan_stack_signals(text)
     java_ver: int | None = None
     boot_ver: tuple[int, int, int] | None = None
 
-    # Java toolchain / sourceCompatibility / JavaVersion.VERSION_1_8 / VERSION_21
     patterns = [
         r"JavaLanguageVersion\.of\(\s*(\d+)\s*\)",
         r"JavaVersion\.VERSION_(?:1_)?(\d+)",
@@ -187,10 +240,9 @@ def _detect_from_gradle(gradle_path: Path) -> ProjectProfile:
             if java_ver is not None:
                 break
 
-    # Spring Boot plugin or BOM version
     boot_patterns = [
         r"id\s*\(\s*['\"]org\.springframework\.boot['\"]\s*\)\s*version\s*['\"]([^'\"]+)['\"]",
-        r"id\s+['\"]org\.springframework\.boot['\"]\s+version\s*['\"]([^'\"]+)['\"]",
+        r"id\s+['\"]org\.springframework\.boot['\"]\s+version\s+['\"]([^'\"]+)['\"]",
         r"org\.springframework\.boot:spring-boot-dependencies:([^\s'\"]+)",
     ]
     for pat in boot_patterns:
@@ -202,18 +254,34 @@ def _detect_from_gradle(gradle_path: Path) -> ProjectProfile:
 
     toml_path = gradle_path.parent / "gradle" / "libs.versions.toml"
     if toml_path.is_file():
-        cat = _detect_from_version_catalog(toml_path)
+        cat, cat_wf, cat_mvc = _detect_from_version_catalog(toml_path)
         if boot_ver is None:
             boot_ver = cat.spring_boot_version
         if java_ver is None:
             java_ver = cat.java_version
         uses_security = uses_security or cat.uses_spring_security
+        has_webflux = has_webflux or cat_wf
+        has_mvc = has_mvc or cat_mvc
+        uses_jpa = uses_jpa or cat.uses_jpa
+        uses_lombok = uses_lombok or cat.uses_lombok
 
-    return ProjectProfile(java_ver, boot_ver, str(gradle_path), uses_security)
+    return (
+        ProjectProfile(
+            java_ver,
+            boot_ver,
+            str(gradle_path),
+            uses_security,
+            has_webflux and not has_mvc,
+            uses_jpa,
+            uses_lombok,
+        ),
+        has_webflux,
+        has_mvc,
+    )
 
 
 def detect_project(start_path: Path) -> ProjectProfile:
-    """Walk upward from start_path, merging versions across multi-module build files."""
+    """Walk upward from start_path, merging versions and stack signals across multi-module build files."""
     current = start_path.resolve()
     if current.is_file():
         current = current.parent
@@ -221,35 +289,39 @@ def detect_project(start_path: Path) -> ProjectProfile:
     java_ver: int | None = None
     boot_ver: tuple[int, int, int] | None = None
     uses_security = False
+    has_webflux = False
+    has_mvc = False
+    uses_jpa = False
+    uses_lombok = False
     source_file: str | None = None
 
-    def _merge(candidate: ProjectProfile) -> None:
-        nonlocal java_ver, boot_ver, uses_security, source_file
+    def _merge(candidate: ProjectProfile, cand_wf: bool = False, cand_mvc: bool = False) -> None:
+        nonlocal java_ver, boot_ver, uses_security, has_webflux, has_mvc, uses_jpa, uses_lombok, source_file
         if source_file is None:
             source_file = candidate.source_file
         if java_ver is None and candidate.java_version is not None:
             java_ver = candidate.java_version
-            if source_file is None:
-                source_file = candidate.source_file
         if boot_ver is None and candidate.spring_boot_version is not None:
             boot_ver = candidate.spring_boot_version
-            if source_file is None:
-                source_file = candidate.source_file
         uses_security = uses_security or candidate.uses_spring_security
+        has_webflux = has_webflux or cand_wf
+        has_mvc = has_mvc or cand_mvc
+        uses_jpa = uses_jpa or candidate.uses_jpa
+        uses_lombok = uses_lombok or candidate.uses_lombok
 
     for directory in [current, *current.parents]:
         pom = directory / "pom.xml"
         if pom.is_file():
-            _merge(_detect_from_pom(pom))
+            _merge(*_detect_from_pom(pom))
 
         for gradle_name in ("build.gradle.kts", "build.gradle"):
             gradle = directory / gradle_name
             if gradle.is_file():
-                _merge(_detect_from_gradle(gradle))
+                _merge(*_detect_from_gradle(gradle))
 
         toml = directory / "gradle" / "libs.versions.toml"
         if toml.is_file() and (java_ver is None or boot_ver is None):
-            _merge(_detect_from_version_catalog(toml))
+            _merge(*_detect_from_version_catalog(toml))
 
         java_ver_file = directory / ".java-version"
         if java_ver_file.is_file() and java_ver is None:
@@ -258,9 +330,25 @@ def detect_project(start_path: Path) -> ProjectProfile:
                 _merge(ProjectProfile(jv, None, str(java_ver_file)))
 
         if java_ver is not None and boot_ver is not None:
-            return ProjectProfile(java_ver, boot_ver, source_file, uses_security)
+            return ProjectProfile(
+                java_ver,
+                boot_ver,
+                source_file,
+                uses_security,
+                has_webflux and not has_mvc,
+                uses_jpa,
+                uses_lombok,
+            )
 
         if (directory / ".git").exists():
             break
 
-    return ProjectProfile(java_ver, boot_ver, source_file, uses_security)
+    return ProjectProfile(
+        java_ver,
+        boot_ver,
+        source_file,
+        uses_security,
+        has_webflux and not has_mvc,
+        uses_jpa,
+        uses_lombok,
+    )

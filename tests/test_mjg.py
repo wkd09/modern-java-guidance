@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 
 from modern_java_guidance.cli import main
+from modern_java_guidance.config import load_config
 from modern_java_guidance.detector import ProjectProfile, detect_project
 from modern_java_guidance.exporters import export_sarif_json, export_semgrep_yaml, filter_semgrep_rules
 from modern_java_guidance.hook import run_hook
@@ -450,10 +451,10 @@ class OrderServiceTest {
         self.assertEqual(main(["retrieve", "NONEXISTENT-999"]), 1)
 
     def test_semgrep_export_version_gating_and_sync(self) -> None:
-        # Java 8 + Boot 2.7 -> no modern rules exported
+        # Java 8 + Boot 2.7 -> only version-independent production footguns (7 rules), no Boot 3/Java 16+ rules
         legacy_profile = ProjectProfile(java_version=8, spring_boot_version=(2, 7, 18), source_file=None)
-        self.assertEqual(filter_semgrep_rules(legacy_profile), [])
-        self.assertIn("rules: []", export_semgrep_yaml(legacy_profile))
+        legacy_ids = {spec.rule_id for spec in filter_semgrep_rules(legacy_profile)}
+        self.assertEqual(legacy_ids, {"TX-001", "CONC-001", "JPA-001", "JPA-002", "SPRING-001", "JAVA-020", "OPS-001"})
 
         # Java 21 + Boot 3.1 -> omits BOOT-003 (3.2+) and BOOT-008 (3.4+)
         boot31_profile = ProjectProfile(java_version=21, spring_boot_version=(3, 1, 5), source_file=None)
@@ -462,12 +463,18 @@ class OrderServiceTest {
         self.assertNotIn("BOOT-008", boot31_ids)
         self.assertIn("BOOT-001", boot31_ids)
         self.assertIn("JAVA-004", boot31_ids)
-        self.assertIn("JAVA-010", boot31_ids)
+        self.assertIn("TX-001", boot31_ids)
 
-        # Java 21 + Boot 3.4 -> all 13 Java rules exported, matching committed ruleset
+        # --profile prod omits style rules (JAVA-003, JAVA-004)
+        prod_ids = {spec.rule_id for spec in filter_semgrep_rules(boot31_profile, rule_profile="prod")}
+        self.assertNotIn("JAVA-003", prod_ids)
+        self.assertNotIn("JAVA-004", prod_ids)
+        self.assertIn("TX-001", prod_ids)
+
+        # Java 21 + Boot 3.4 -> all 20 Java AST rules exported, matching committed ruleset
         boot34_profile = ProjectProfile(java_version=21, spring_boot_version=(3, 4, 0), source_file=None)
         exported = export_semgrep_yaml(boot34_profile)
-        self.assertEqual(len(filter_semgrep_rules(boot34_profile)), 13)
+        self.assertEqual(len(filter_semgrep_rules(boot34_profile)), 20)
         committed_yaml = Path(__file__).resolve().parent.parent / "rules" / "semgrep" / "modern-java-boot3.yaml"
         self.assertEqual(exported, committed_yaml.read_text(encoding="utf-8"))
 
@@ -517,6 +524,261 @@ class OrderServiceTest {
             findings = scan_target(root, profile)
             direct_doc = json.loads(export_sarif_json(findings, profile, base_dir=root))
             self.assertEqual(len(direct_doc["runs"][0]["results"]), 2)
+
+    def test_pillar1_production_footguns_and_zero_fp(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src_main = root / "src" / "main" / "java"
+            src_test = root / "src" / "test" / "java"
+            res_main = root / "src" / "main" / "resources"
+            src_main.mkdir(parents=True)
+            src_test.mkdir(parents=True)
+            res_main.mkdir(parents=True)
+
+            # WebFlux-only pom.xml
+            (root / "pom.xml").write_text(
+                """\
+<project>
+  <parent>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter-parent</artifactId>
+    <version>3.4.0</version>
+  </parent>
+  <properties><java.version>21</java.version></properties>
+  <dependencies>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-webflux</artifactId>
+    </dependency>
+  </dependencies>
+</project>
+""",
+                encoding="utf-8",
+            )
+            profile = detect_project(root)
+            self.assertTrue(profile.uses_webflux)
+
+            bad_java = src_main / "BadService.java"
+            bad_java.write_text(
+                """\
+package com.example;
+import java.io.IOException;
+import java.math.BigDecimal;
+
+@Entity
+@Data
+public class BadService {
+    @ManyToOne
+    private Object eagerParent;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    private Object lazyParent;
+
+    @Transactional
+    private void privateTx() {}
+
+    @Transactional
+    public void checkedTx() throws IOException {}
+
+    @Transactional(rollbackFor = Exception.class)
+    public void safeCheckedTx() throws IOException {}
+
+    @Async
+    private void privateAsync() {}
+
+    public void work(String email, Object jdbcTemplate, Object mono, Object cors) {
+        var om = new ObjectMapper();
+        var price = new BigDecimal(0.1);
+        var okPrice = new BigDecimal("0.1");
+        jdbcTemplate.query("SELECT * FROM users WHERE email = '" + email + "'");
+        jdbcTemplate.query("SELECT * FROM users " + "WHERE active = true");
+        cors.allowedOrigins("*");
+        cors.allowCredentials(true);
+        mono.block();
+        try { om.toString(); } catch (Exception e) { e.printStackTrace(); }
+    }
+}
+""",
+                encoding="utf-8",
+            )
+            # Production config with CFG-001, CFG-002, CFG-003
+            (res_main / "application.yml").write_text(
+                """\
+management:
+  endpoints:
+    web:
+      exposure:
+        include: "*"
+spring:
+  jpa:
+    open-in-view: true
+    hibernate:
+      ddl-auto: update
+""",
+                encoding="utf-8",
+            )
+            # Local dev config must NOT trigger CFG-001 or CFG-002
+            (res_main / "application-local.yml").write_text(
+                """\
+management:
+  endpoints:
+    web:
+      exposure:
+        include: "*"
+spring:
+  jpa:
+    hibernate:
+      ddl-auto: create-drop
+""",
+                encoding="utf-8",
+            )
+            # Test file must skip SPRING-001, OPS-001, REACT-001
+            (src_test / "HelperTest.java").write_text(
+                """\
+class HelperTest {
+    void t(Object mono) {
+        var om = new ObjectMapper();
+        mono.block();
+        try {} catch (Exception e) { e.printStackTrace(); }
+    }
+}
+""",
+                encoding="utf-8",
+            )
+
+            findings = scan_target(root, profile)
+            found_ids = {f.rule_id for f in findings}
+            self.assertEqual(
+                found_ids,
+                {
+                    "JPA-001",
+                    "JPA-002",
+                    "TX-001",
+                    "TX-002",
+                    "CONC-001",
+                    "SPRING-001",
+                    "JAVA-020",
+                    "SEC-001",
+                    "SEC-002",
+                    "REACT-001",
+                    "OPS-001",
+                    "CFG-001",
+                    "CFG-002",
+                    "CFG-003",
+                },
+            )
+            # Verify no findings from application-local.yml or HelperTest.java
+            flagged_files = {Path(f.file).name for f in findings}
+            self.assertNotIn("application-local.yml", flagged_files)
+            self.assertNotIn("HelperTest.java", flagged_files)
+            # Verify literal+literal SQL concatenation did NOT trigger SEC-001 twice
+            sec1_lines = [f.line for f in findings if f.rule_id == "SEC-001"]
+            self.assertEqual(len(sec1_lines), 1)
+
+    def test_pillar2_bidirectional_compat_guards(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "pom.xml").write_text(
+                """\
+<project>
+  <parent>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter-parent</artifactId>
+    <version>2.7.18</version>
+  </parent>
+  <properties><java.version>11</java.version></properties>
+</project>
+""",
+                encoding="utf-8",
+            )
+            profile = detect_project(root)
+            f = root / "FutureMistakes.java"
+            f.write_text(
+                """\
+import jakarta.persistence.Entity;
+import java.util.LinkedList;
+import java.util.List;
+import java.util.concurrent.Executors;
+
+public record FutureDto(String name) {}
+
+public class FutureMistakes {
+    @MockitoBean
+    private Object gw;
+    private RestClient client;
+
+    void run(LinkedList<String> deque, List<String> xs) {
+        // Must NOT false-positive on LinkedList.getLast() (Java 6+)
+        String ok = deque.getLast();
+        var vp = Executors.newVirtualThreadPerTaskExecutor();
+        String s = "Hi %s".formatted(ok);
+        List<String> out = xs.stream().toList();
+    }
+}
+""",
+                encoding="utf-8",
+            )
+            findings = scan_file(f, profile)
+            rule_ids = {x.rule_id for x in findings}
+            self.assertEqual(
+                rule_ids,
+                {"COMPAT-001", "COMPAT-002", "COMPAT-003", "COMPAT-004", "COMPAT-005", "COMPAT-006"},
+            )
+
+    def test_pillar3_mjg_toml_profile_arch_custom_and_init(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / "src" / "main" / "java"
+            src.mkdir(parents=True)
+            (root / "pom.xml").write_text(
+                """\
+<project>
+  <parent>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter-parent</artifactId>
+    <version>3.4.0</version>
+  </parent>
+  <properties><java.version>21</java.version></properties>
+</project>
+""",
+                encoding="utf-8",
+            )
+            (src / "OrderService.java").write_text("public class OrderService {}\n", encoding="utf-8")
+
+            # Test mjg init creates .mjg.toml and detects *Service.java -> forbid_controller_repository = true
+            self.assertEqual(main(["init", "--dir", str(root), "--profile", "prod"]), 0)
+            toml_text = (root / ".mjg.toml").read_text(encoding="utf-8")
+            self.assertIn('profile = "prod"', toml_text)
+            self.assertIn("forbid_controller_repository = true", toml_text)
+
+            # Append custom rule + severity override + disable
+            (root / ".mjg.toml").write_text(
+                toml_text
+                + '\n[[custom_rules]]\nid = "TEAM-001"\nseverity = "error"\npattern = "LegacyHelper"\nmessage = "Do not use LegacyHelper"\nreplacement = "Use ModernHelper"\n',
+                encoding="utf-8",
+            )
+            ctrl = src / "OrderController.java"
+            ctrl.write_text(
+                """\
+@RestController
+public class OrderController {
+    private final OrderRepository orderRepository;
+    public String hi(String x) {
+        LegacyHelper.call();
+        return String.format("Hi %s", x);
+    }
+}
+""",
+                encoding="utf-8",
+            )
+            cfg = load_config(ctrl)
+            profile = detect_project(ctrl)
+            findings = scan_file(ctrl, profile, cfg)
+            ids = {f.rule_id for f in findings}
+            # JAVA-003 suppressed by profile="prod", ARCH-001 and TEAM-001 active!
+            self.assertNotIn("JAVA-003", ids)
+            self.assertIn("ARCH-001", ids)
+            self.assertIn("TEAM-001", ids)
 
 
 if __name__ == "__main__":

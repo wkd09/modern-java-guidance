@@ -175,3 +175,118 @@ rules:
       - pattern: |
           @SpyBean
           $TYPE $FIELD;
+  - id: mjg-tx-001-transactional-private-final
+    languages: [java]
+    severity: ERROR
+    message: "@Transactional on a private or final method is silently ignored by Spring AOP proxies."
+    metadata:
+      mjg_rule_id: "TX-001"
+      min_java: 8
+      min_boot: "none"
+      caught_by_javac: "no"
+      category: best-practice
+    pattern-either:
+      - pattern: |
+          @Transactional
+          private $RET $METHOD(...) { ... }
+      - pattern: |
+          @Transactional(...)
+          private $RET $METHOD(...) { ... }
+      - pattern: |
+          @Transactional
+          public final $RET $METHOD(...) { ... }
+      - pattern: |
+          @Transactional(...)
+          public final $RET $METHOD(...) { ... }
+  - id: mjg-conc-001-async-private-final
+    languages: [java]
+    severity: ERROR
+    message: "@Async on a private or final method is silently bypassed by Spring AOP and runs synchronously."
+    metadata:
+      mjg_rule_id: "CONC-001"
+      min_java: 8
+      min_boot: "none"
+      caught_by_javac: "no"
+      category: best-practice
+    pattern-either:
+      - pattern: |
+          @Async
+          private $RET $METHOD(...) { ... }
+      - pattern: |
+          @Async(...)
+          private $RET $METHOD(...) { ... }
+      - pattern: |
+          @Async
+          public final $RET $METHOD(...) { ... }
+      - pattern: |
+          @Async(...)
+          public final $RET $METHOD(...) { ... }
+  - id: mjg-jpa-001-entity-lombok-data
+    languages: [java]
+    severity: ERROR
+    message: "Lombok @Data on a JPA @Entity triggers LAZY loading in equals/hashCode/toString and breaks Set identity. Use @Getter/@Setter instead."
+    metadata:
+      mjg_rule_id: "JPA-001"
+      min_java: 8
+      min_boot: "none"
+      caught_by_javac: "no"
+      category: best-practice
+    pattern-either:
+      - pattern: |
+          @Entity
+          @Data
+          class $CLS { ... }
+      - pattern: |
+          @Data
+          @Entity
+          class $CLS { ... }
+  - id: mjg-jpa-002-manytoone-eager-default
+    languages: [java]
+    severity: WARNING
+    message: "@ManyToOne / @OneToOne defaults to FetchType.EAGER. Specify fetch = FetchType.LAZY explicitly."
+    metadata:
+      mjg_rule_id: "JPA-002"
+      min_java: 8
+      min_boot: "none"
+      caught_by_javac: "no"
+      category: best-practice
+    pattern-either:
+      - pattern: |
+          @ManyToOne
+          $TYPE $FIELD;
+      - pattern: |
+          @OneToOne
+          $TYPE $FIELD;
+  - id: mjg-spring-001-new-objectmapper
+    languages: [java]
+    severity: WARNING
+    message: "Instantiating new ObjectMapper() drops Spring Boot Jackson auto-configuration. Inject the Spring-managed ObjectMapper bean."
+    metadata:
+      mjg_rule_id: "SPRING-001"
+      min_java: 8
+      min_boot: "none"
+      caught_by_javac: "no"
+      category: best-practice
+    pattern: new ObjectMapper()
+  - id: mjg-java-020-bigdecimal-double
+    languages: [java]
+    severity: ERROR
+    message: "Passing a double literal to new BigDecimal(double) introduces binary precision errors. Use new BigDecimal(\"...\") or BigDecimal.valueOf(...)."
+    metadata:
+      mjg_rule_id: "JAVA-020"
+      min_java: 8
+      min_boot: "none"
+      caught_by_javac: "no"
+      category: best-practice
+    pattern-regex: '\bnew\s+BigDecimal\s*\(\s*\d+\.\d+[dDfF]?\s*\)'
+  - id: mjg-ops-001-printstacktrace
+    languages: [java]
+    severity: WARNING
+    message: "e.printStackTrace() bypasses structured SLF4J logging. Use log.error(\"msg\", e)."
+    metadata:
+      mjg_rule_id: "OPS-001"
+      min_java: 8
+      min_boot: "none"
+      caught_by_javac: "no"
+      category: best-practice
+    pattern: $E.printStackTrace()
